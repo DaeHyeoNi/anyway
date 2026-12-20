@@ -255,6 +255,42 @@ async def test_db_failure_after_transfer_keeps_originals(
     assert all(path.exists() for path in local_files(photo))
 
 
+async def test_committed_r2_urls_are_never_cleaned_up_when_commit_result_is_lost(
+    admin, database, r2, monkeypatch
+):
+    def lost_commit_result():
+        session = database()
+        commit = session.commit
+
+        async def commit_then_fail():
+            await commit()
+            raise OSError("commit result lost")
+
+        session.commit = commit_then_fail
+        return session
+
+    monkeypatch.setattr("app.photos.transfer.AsyncSessionLocal", lost_commit_result)
+    photo = await post_photo(admin, database)
+    assert photo.storage_url.startswith("https://media.example.org/originals/")
+    assert photo.thumb_url.startswith("https://media.example.org/thumbnails/")
+    r2.delete_object.assert_not_called()
+    assert not any(path.exists() for path in local_files(photo))
+
+
+async def test_unconfirmed_transfer_preserves_both_copies(
+    admin, database, r2, monkeypatch
+):
+    monkeypatch.setattr(
+        "app.photos.transfer.AsyncSessionLocal",
+        MagicMock(side_effect=OSError("offline")),
+    )
+    photo = await post_photo(admin, database)
+    assert r2.put_object.call_count == 2
+    r2.delete_object.assert_not_called()
+    assert photo.storage_url.startswith("/storage/")
+    assert all(path.exists() for path in local_files(photo))
+
+
 async def test_background_task_does_not_modify_reused_id(database, tmp_path, r2):
     replacement = Photo(filename="new.jpg", storage_url="/storage/originals/new.jpg")
     async with database() as db:

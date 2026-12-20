@@ -38,7 +38,7 @@ uv run --frozen --with playwright==1.59.0 python -m pytest -q tests/browser_uplo
 2. 한 장 선택 시 JPEG와 PNG는 최대 256 KiB의 앞부분을 먼저 읽습니다. 다른 형식은 4 MiB가 넘으면 요청 시에만 미리 읽습니다. 미리보기 실패와 GPS 부재를 구분하고 사용자가 편집한 값을 덮지 않습니다.
 3. `app/photos/images.py`에서 원본 스트림의 실제 형식, 크기와 픽셀 수를 검사합니다. 단일 사진 ZIP은 임시 스트림에서만 풉니다. 원본의 바이트는 보존하고 회전과 투명도를 처리한 JPEG 썸네일을 만듭니다.
 4. `app/photos/metadata.py`는 Pillow와 pillow-heif를 사용합니다. GPS 한 축이 0인 경우도 유효합니다. 두 축이 모두 0인 EXIF는 누락으로 취급합니다. `validation.py`는 수동 좌표, 날짜와 ISO를 검사합니다.
-5. `app/photos/uploads.py`에서 원본과 썸네일을 로컬에 먼저 보관하고 DB에 기록합니다. 커밋 실패 시 이번 요청이 만든 파일만 정리합니다. 같은 선택을 재시도하면 이미 저장된 사진을 반환합니다.
+5. `app/photos/uploads.py`에서 원본과 썸네일을 로컬에 먼저 보관하고 DB에 기록합니다. 커밋 결과가 불확실하면 새 연결로 저장 여부를 확인합니다. 확인할 수 없으면 로컬과 R2 사본 모두 보존합니다. 같은 선택을 재시도하면 이미 저장된 사진을 반환합니다.
 6. `process_photo_pipeline`은 FastAPI BackgroundTasks에서 색상, 지명, Gemini 태그, R2 이전을 처리합니다. `transfer.py`는 파일 두 개와 DB URL 두 개를 함께 다룹니다. 실패 시 로컬 사진을 유지합니다. 오래 걸리는 작업은 SQLite가 삭제된 사진 ID를 재사용할 수 있으므로 파일명도 대조합니다.
 7. `geocoding.py`는 Nominatim 요청 간격과 캐시를 관리합니다. `app/ai/tagger.py`는 EXIF가 없는 JPEG만 전송합니다. `app/photos/tagging.py`는 재생성할 때 썸네일을 우선 사용합니다.
 

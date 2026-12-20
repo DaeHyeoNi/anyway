@@ -311,3 +311,33 @@ async def test_retry_uses_same_record_only_for_same_selection_and_bytes(
     assert (await send(uuid4().hex, image_bytes())).status_code == 201
     assert (await send(selection, image_bytes(with_exif=True))).status_code == 201
     assert len(await photos(database)) == 3
+
+
+async def test_lost_commit_acknowledgement_preserves_saved_files_and_retry(
+    admin, database, monkeypatch
+):
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    commit = AsyncSession.commit
+    pipeline = AsyncMock()
+    monkeypatch.setattr("app.admin.uploads.process_photo_pipeline", pipeline)
+
+    async def commit_then_fail(db):
+        await commit(db)
+        raise OSError("commit result lost")
+
+    monkeypatch.setattr(AsyncSession, "commit", commit_then_fail)
+    fields = {"upload_id": uuid4().hex}
+    raw = image_bytes()
+    for status in (201, 200):
+        result = await admin.post(
+            UPLOAD,
+            files={"files": ("photo.jpg", raw)},
+            data=fields,
+            headers={"Accept": "application/json"},
+        )
+        (saved,) = await photos(database)
+        assert (await admin.get(saved.storage_url)).content == raw
+        assert (await admin.get(saved.thumb_url)).status_code == 200
+        assert result.status_code == status
+    pipeline.assert_awaited_once()

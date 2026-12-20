@@ -54,6 +54,7 @@ async def _save(
     async with _decode_slots:
         files = await run_in_threadpool(prepare_image, stream, stem)
 
+    photo = None
     try:
         metadata = files.metadata.copy()
         if manual:
@@ -80,9 +81,20 @@ async def _save(
         db.add(photo)
         # 세션은 expire_on_commit=False다. 커밋 뒤에는 실패할 수 있는 재조회가 필요 없다.
         await db.commit()
-    except BaseException:
-        files.remove_local()
+    except BaseException as exc:
         await db.rollback()
+        if photo is not None:
+            # 커밋 이후 응답만 끊길 수 있다. 결과가 불확실할 때는 보관을 우선한다.
+            async with AsyncSessionLocal() as check:
+                saved = await check.scalar(
+                    select(Photo).where(Photo.filename == files.original.name)
+                )
+            if saved is not None:
+                if not isinstance(exc, Exception):
+                    raise
+                logger.warning("사진 저장을 DB에서 재확인함 (id=%d)", saved.id)
+                return saved, files
+        files.remove_local()
         raise
     return photo, files
 
