@@ -2,7 +2,7 @@ import hmac
 import logging
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -16,7 +16,7 @@ from app.photos.service import (
     get_photo,
     update_photo,
 )
-from app.photos.tagging import tags_for_photo
+from app.photos.tagging import check_tag_snapshot, save_tags, tags_for_photo
 from app.photos.validation import InvalidPhoto
 from app.views import templates
 
@@ -84,12 +84,15 @@ async def photo_list(
 
 async def _photo_conflict(request: Request, db: AsyncSession):
     await db.rollback()
+    message = "사진 또는 태그가 변경됐습니다. 최신 내용을 확인한 뒤 다시 시도해 주세요."
+    if "application/json" in request.headers.get("accept", ""):
+        return JSONResponse({"error": message}, status_code=409)
     return templates.TemplateResponse(
         request,
         "admin/photos.html",
         {
             "photos": await get_all_photos_admin(db),
-            "error": "사진 목록이 변경됐습니다. 작업할 사진을 다시 선택해 주세요.",
+            "error": message,
         },
         status_code=409,
     )
@@ -126,7 +129,6 @@ async def edit_photo(
     iso: str = Form(""),
     taken_at: str = Form(""),
     is_published: str = Form(""),
-    ai_tags: str = Form(""),
     latitude: str = Form(""),
     longitude: str = Form(""),
     _=Depends(require_admin),
@@ -144,7 +146,6 @@ async def edit_photo(
         "iso": iso,
         "taken_at": taken_at,
         "is_published": is_published,
-        "ai_tags": ai_tags,
         "latitude": latitude,
         "longitude": longitude,
     }
@@ -200,13 +201,41 @@ async def delete_photo_route(
     )
 
 
+@router.post("/photos/{photo_id}/tags")
+async def edit_photo_tags(
+    photo_id: int,
+    request: Request,
+    filename: str = Form(...),
+    previous_tags: str = Form(...),
+    ai_tags: str = Form(""),
+    _=Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    tags = [tag.strip() for tag in ai_tags.split(",") if tag.strip()]
+    return await _change_photo_tags(
+        photo_id, request, db, filename, previous_tags, list(dict.fromkeys(tags))
+    )
+
+
 @router.post("/photos/{photo_id}/regenerate-tags")
 async def regenerate_photo_tags(
     photo_id: int,
     request: Request,
     filename: str | None = Form(None),
+    previous_tags: str | None = Form(None),
     _=Depends(require_admin),
     db: AsyncSession = Depends(get_db),
+):
+    return await _change_photo_tags(photo_id, request, db, filename, previous_tags)
+
+
+async def _change_photo_tags(
+    photo_id: int,
+    request: Request,
+    db: AsyncSession,
+    filename: str | None,
+    previous_tags: str | None,
+    manual: list[str] | None = None,
 ):
     success = None
     error = None
@@ -214,23 +243,36 @@ async def regenerate_photo_tags(
         photo = await get_photo(photo_id, db, expected_filename=filename)
         if not photo:
             return RedirectResponse("/manage/photos", status_code=303)
-        tags = await tags_for_photo(photo)
-        if tags:
-            photo.ai_tags = tags
+        check_tag_snapshot(previous_tags, photo)
+        if manual is None:
+            # 외부 응답을 기다리는 동안 DB 연결을 반환한다.
             await db.commit()
-            success = "AI 태그가 재생성되었습니다."
+            tags = await tags_for_photo(photo)
+        else:
+            tags = manual
+        if tags or manual is not None:
+            await save_tags(db, photo, tags)
+            success = (
+                "AI 태그가 재생성되었습니다."
+                if manual is None
+                else "태그를 저장했습니다."
+            )
         else:
             error = "태그를 생성하지 못했습니다. 사진과 Gemini 설정을 확인해 주세요."
     except StaleDataError:
         return await _photo_conflict(request, db)
     except Exception as exc:
-        logger.warning("태그 재생성 실패 (id=%d, %s)", photo_id, type(exc).__name__)
+        logger.warning("태그 변경 실패 (id=%d, %s)", photo_id, type(exc).__name__)
         await db.rollback()
         photo = await get_photo(photo_id, db)
         if not photo:
             return RedirectResponse("/manage/photos", status_code=303)
         error = "태그를 변경하지 못했습니다. 잠시 후 다시 시도해 주세요."
 
+    if "application/json" in request.headers.get("accept", ""):
+        if error:
+            return JSONResponse({"error": error}, status_code=503)
+        return {"ai_tags": tags, "success": success}
     return templates.TemplateResponse(
         request, "admin/edit.html", {"photo": photo, "success": success, "error": error}
     )

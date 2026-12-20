@@ -340,3 +340,51 @@ async def test_empty_file_never_sent_and_double_submit_ignored(page, database):
     await expect(page.locator("#upload-status")).to_contain_text("2장 중 1장")
     async with database() as db:
         assert len(list(await db.scalars(select(Photo)))) == 1
+
+
+async def test_existing_tags_only_change_on_explicit_action(
+    page, database, monkeypatch
+):
+    regenerate = AsyncMock(return_value=["new", "tags"])
+    monkeypatch.setattr("app.admin.router.tags_for_photo", regenerate)
+    async with database() as db:
+        photo = Photo(
+            filename="existing.jpg",
+            storage_url="/storage/originals/existing.jpg",
+            title="Stored",
+            ai_tags=["원본", "sea & sky"],
+            is_published=True,
+        )
+        db.add(photo)
+        await db.commit()
+
+    await page.goto(f"/manage/photos/{photo.id}/edit")
+    tags = page.locator("#ai-tags")
+    title = page.locator("#photo-edit [name=title]")
+    await expect(tags).to_have_value("원본, sea & sky")
+    await title.fill("Edited title")
+    await page.locator("#photo-edit [type=submit]").click()
+    await expect(page.get_by_text("저장됐습니다.", exact=True)).to_be_visible()
+    await expect(tags).to_have_value("원본, sea & sky")
+    regenerate.assert_not_awaited()
+
+    await title.fill("Not submitted yet")
+    await tags.fill("직접 입력, 밤")
+    await page.get_by_role("button", name="태그 저장", exact=True).click()
+    await expect(page.locator("#tag-status")).to_contain_text("저장했습니다")
+    await expect(title).to_have_value("Not submitted yet")
+    async with database() as db:
+        edited = await db.get(Photo, photo.id)
+        assert edited.title == "Edited title"
+        assert edited.ai_tags == ["직접 입력", "밤"]
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    await page.locator("#regenerate-tags").click()
+    await expect(tags).to_have_value("직접 입력, 밤")
+    regenerate.assert_not_awaited()
+    page.once("dialog", lambda dialog: dialog.accept())
+    await page.locator("#regenerate-tags").click()
+    await expect(tags).to_have_value("new, tags")
+    await expect(title).to_have_value("Not submitted yet")
+    regenerate.assert_awaited_once()
+    async with database() as db:
+        assert (await db.get(Photo, photo.id)).ai_tags == ["new", "tags"]

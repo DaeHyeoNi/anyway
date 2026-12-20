@@ -108,8 +108,6 @@ async def update_photo(
     photo.iso = iso
     photo.taken_at = taken_at
     photo.is_published = data.get("is_published") == "on"
-    tags = [tag.strip() for tag in data.get("ai_tags", "").split(",") if tag.strip()]
-    photo.ai_tags = list(dict.fromkeys(tags)) or None
     await db.commit()
     return photo
 

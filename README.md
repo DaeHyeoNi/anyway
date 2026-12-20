@@ -46,7 +46,8 @@ uv run --frozen uvicorn app.main:app --reload --port 8080
 - 여러 장을 선택하면 입력한 값은 공통으로 적용하고 빈 항목은 각 사진의 EXIF에서 읽습니다. 한 장씩 전송하므로 오류가 난 파일만 같은 화면에서 재시도할 수 있습니다. 새로 선택하면 새 업로드로 취급합니다.
 - 원본과 JPEG 썸네일, DB 기록을 저장한 뒤 성공을 알립니다. 색상 추출, 위치 조회, AI 태그 생성, R2 이전은 뒤에서 실행합니다. HEIC/HEIF 원본은 보관하고 브라우저에는 JPEG를 표시합니다.
 - 지명 조회에는 OpenStreetMap Nominatim을 사용합니다. 역지오코딩에는 소수점 셋째 자리로 반올림한 좌표를 보냅니다. 좌표를 비우고 편집 화면에서 지명을 변경하면 입력한 지명으로 좌표를 검색합니다.
-- `GEMINI_API_KEY`가 있으면 EXIF를 제거한 축소본으로 태그를 생성합니다. 기본 모델은 `gemini-helium`이며 추론 수준을 `minimal`로 설정합니다. `GEMINI_MODEL`로 변경할 수 있습니다. [무료 등급 지원 및 과금 기준](https://aistudio.google.com/docs/models/gemini-helium#pricing)은 사용하는 API 프로젝트에서 확인하세요.
+- `GEMINI_API_KEY`가 있으면 새로 올린 사진에만 EXIF를 제거한 축소본으로 자동 태그를 생성합니다. 기본 모델은 `gemini-helium`이며 추론 수준을 `minimal`로 설정합니다. `GEMINI_MODEL`로 변경할 수 있습니다. [무료 등급 지원 및 과금 기준](https://aistudio.google.com/docs/models/gemini-helium#pricing)은 사용하는 API 프로젝트에서 확인하세요.
+- 기존 사진은 **사진 정보 저장**으로 태그가 바뀌지 않습니다. 직접 편집한 태그는 **태그 저장**으로 반영합니다. **AI 태그 재생성**을 요청하면 성공한 경우에만 기존 태그가 교체됩니다. 처리 중 다른 탭에서 태그를 저장하거나 모두 지웠다면 먼저 저장한 값이 유지됩니다.
 - R2 사용 시 `R2_ENDPOINT`, `R2_ACCESS_KEY`, `R2_SECRET_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL`을 설정합니다. 공개 주소는 쿼리나 인증 정보가 없는 CDN 기본 URL이어야 합니다. 두 파일의 전송과 DB 주소 변경이 모두 성공한 후 로컬 사본을 정리합니다. 전송에 실패하면 로컬 경로를 유지하고, 이전이 완료되면 기존 로컬 주소도 새 주소로 연결합니다.
 
 ## 검증

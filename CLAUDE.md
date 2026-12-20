@@ -41,6 +41,7 @@ uv run --frozen --with playwright==1.59.0 python -m pytest -q tests/browser_uplo
 5. `app/photos/uploads.py`에서 원본과 썸네일을 로컬에 먼저 보관하고 DB에 기록합니다. 커밋 결과가 불확실하면 새 연결로 저장 여부를 확인합니다. 확인할 수 없으면 로컬과 R2 사본 모두 보존합니다. 같은 선택을 재시도하면 이미 저장된 사진을 반환합니다.
 6. `process_photo_pipeline`은 FastAPI BackgroundTasks에서 색상, 지명, Gemini 태그, R2 이전을 처리합니다. `transfer.py`는 파일 두 개와 DB URL 두 개를 함께 다룹니다. 실패 시 로컬 사진을 유지합니다. 오래 걸리는 작업은 SQLite가 삭제된 사진 ID를 재사용할 수 있으므로 파일명도 대조합니다.
 7. `geocoding.py`는 Nominatim 요청 간격과 캐시를 관리합니다. `app/ai/tagger.py`는 EXIF가 없는 JPEG만 전송합니다. `app/photos/tagging.py`는 재생성할 때 썸네일을 우선 사용합니다.
+8. 일반 편집에서는 `ai_tags`를 쓰지 않습니다. 자동 태깅은 새 업로드 후처리에서만 수행합니다. 초기값 `NULL`과 직접 비운 배열 `[]`을 구분합니다. 직접 저장과 AI 재생성은 각각 `/tags`, `/regenerate-tags`에서 처리하고 사진 ID, 파일명과 이전 태그가 모두 일치할 때만 변경합니다.
 
 ## 갤러리
 

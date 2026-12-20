@@ -5,7 +5,7 @@ import logging
 from typing import BinaryIO
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import JSON, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -127,13 +127,20 @@ async def _add_metadata(photo_id: int, files: PreparedImage) -> None:
 
 
 async def _add_tags(photo_id: int, files: PreparedImage) -> None:
+    # 새 업로드의 초기 상태만 채운다. 관리자가 명시적으로 비운 []도 보존한다.
+    pending = (
+        Photo.id == photo_id,
+        Photo.filename == files.original.name,
+        or_(Photo.ai_tags.is_(None), Photo.ai_tags == JSON.NULL),
+    )
+    async with AsyncSessionLocal() as db:
+        if await db.scalar(select(Photo.id).where(*pending)) is None:
+            return
     tags = await generate_tags(files.thumbnail)
     if tags:
         async with AsyncSessionLocal() as db:
-            photo = await db.get(Photo, photo_id)
-            if photo and photo.filename == files.original.name and not photo.ai_tags:
-                photo.ai_tags = tags
-                await db.commit()
+            await db.execute(update(Photo).where(*pending).values(ai_tags=tags))
+            await db.commit()
 
 
 async def process_photo_pipeline(photo_id: int, files: PreparedImage) -> None:

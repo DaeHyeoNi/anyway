@@ -317,3 +317,43 @@ async def test_tagging_error_does_not_block_transfer(
     assert photo.storage_url.startswith("https://media.example.org/")
     assert photo.ai_tags is None
     assert not any(path.exists() for path in local_files(photo))
+
+
+@pytest.mark.parametrize("manual", [[], ["manual"]])
+async def test_new_upload_cannot_undo_manual_tag_save_or_clear(
+    admin, database, monkeypatch, manual
+):
+    async def delayed(_):
+        async with database() as db:
+            photo = (await db.scalars(select(Photo))).one()
+            photo.ai_tags = manual
+            await db.commit()
+        return ["automatic"]
+
+    tagger = AsyncMock(side_effect=delayed)
+    monkeypatch.setattr("app.photos.uploads.generate_tags", tagger)
+    photo = await post_photo(admin, database)
+    tagger.assert_awaited_once()
+    assert photo.ai_tags == manual
+
+
+async def test_tags_can_only_be_filled_once_by_new_upload(admin, database, monkeypatch):
+    from app.photos.uploads import _add_tags
+
+    pipeline = AsyncMock()
+    tagger = AsyncMock(return_value=["initial"])
+    monkeypatch.setattr("app.admin.uploads.process_photo_pipeline", pipeline)
+    monkeypatch.setattr("app.photos.uploads.generate_tags", tagger)
+    photo = await post_photo(admin, database)
+    photo_id, files = pipeline.await_args.args
+    await _add_tags(photo_id, files)
+    await _add_tags(photo_id, files)
+    async with database() as db:
+        current = await db.get(Photo, photo.id)
+        assert current.ai_tags == ["initial"]
+        current.ai_tags = []
+        await db.commit()
+    await _add_tags(photo_id, files)
+    tagger.assert_awaited_once()
+    async with database() as db:
+        assert (await db.get(Photo, photo_id)).ai_tags == []

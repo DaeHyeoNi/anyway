@@ -37,7 +37,7 @@ async def assert_new_photo_unchanged(database, photo_id):
         assert not current.is_published
 
 
-@pytest.mark.parametrize("action", ["edit", "regenerate-tags", "delete"])
+@pytest.mark.parametrize("action", ["edit", "tags", "regenerate-tags", "delete"])
 async def test_old_form_cannot_change_reused_id(admin, database, monkeypatch, action):
     old = await add_photo(database, "old.jpg")
     view = await admin.get(f"/manage/photos/{old.id}/edit")
@@ -47,7 +47,12 @@ async def test_old_form_cannot_change_reused_id(admin, database, monkeypatch, ac
 
     response = await admin.post(
         f"/manage/photos/{old.id}/{action}",
-        data={"filename": old.filename, "title": "Changed", "is_published": "on"},
+        data={
+            "filename": old.filename,
+            "previous_tags": '["original"]',
+            "title": "Changed",
+            "is_published": "on",
+        },
     )
 
     assert response.status_code == 409

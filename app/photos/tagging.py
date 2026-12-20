@@ -1,15 +1,50 @@
-"""기존 사진의 태그를 다시 생성할 때 사용할 작은 이미지 선택."""
+"""사진 태그의 조건부 저장과 재생성에 사용할 작은 이미지 선택."""
 
+import json
 from pathlib import Path
 from tempfile import SpooledTemporaryFile
 
 import httpx
+from sqlalchemy import String, cast, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.ai.tagger import generate_tags
 from app.config import settings
 from app.photos.images import thumbnail_name
 from app.photos.models import Photo
 from app.storage import public_base_url
+
+
+def check_tag_snapshot(value: str | None, photo: Photo) -> None:
+    """이전 편집 화면의 태그가 이미 바뀌었다면 외부 요청도 보내지 않는다."""
+    if value is None:
+        return
+    try:
+        if json.loads(value) == photo.ai_tags:
+            return
+    except (ValueError, RecursionError):
+        pass
+    raise StaleDataError("태그가 변경되었습니다.")
+
+
+async def save_tags(db: AsyncSession, photo: Photo, tags: list[str]) -> None:
+    """읽었던 태그와 DB 값이 같을 때만 저장한다. 빈 배열은 수동 삭제를 의미한다."""
+    target = (Photo.id == photo.id, Photo.filename == photo.filename)
+    # 기존 DB의 JSON 공백이나 유니코드 표기가 달라도 원래 문자열로 비교한다.
+    column = cast(Photo.ai_tags, String)
+    raw = await db.scalar(select(column).where(*target))
+    if (json.loads(raw) if raw is not None else None) != photo.ai_tags:
+        raise StaleDataError("태그가 변경되었습니다.")
+    updated = await db.execute(
+        update(Photo)
+        .where(*target, column == raw)
+        .values(ai_tags=tags)
+        .execution_options(synchronize_session="fetch")
+    )
+    if updated.rowcount != 1:
+        raise StaleDataError("사진 또는 태그가 변경되었습니다.")
+    await db.commit()
 
 
 async def tags_for_photo(photo: Photo) -> list[str]:
