@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -12,15 +12,29 @@ from app.storage import delete_file, is_r2_enabled
 
 
 async def get_published_photos(
-    db: AsyncSession, country: str | None = None
+    db: AsyncSession, country: str | None = None, tag: str | None = None
 ) -> list[Photo]:
     stmt = select(Photo).where(Photo.is_published.is_(True))
     if country:
-        safe_country = country.replace("%", r"\%").replace("_", r"\_")
-        stmt = stmt.where(Photo.location.ilike(f"%{safe_country}", escape="\\"))
+        stmt = stmt.where(
+            func.trim(Photo.location).iendswith(country, autoescape=True, escape="\\")
+        )
+    if tag:
+        tags = func.json_each(Photo.ai_tags).table_valued("value")
+        stmt = stmt.where(
+            select(1).select_from(tags).where(tags.c.value == tag).exists()
+        )
     stmt = stmt.order_by(Photo.taken_at.desc().nullslast(), Photo.id.desc())
-    result = await db.execute(stmt)
-    return result.scalars().all()
+    photos = (await db.execute(stmt)).scalars().all()
+    if country:
+        # 끝 글자가 같은 두 나라를 구분하고 쉼표 뒤 공백 차이는 무시한다.
+        return [
+            photo
+            for photo in photos
+            if photo.location.rsplit(",", 1)[-1].strip().casefold()
+            == country.casefold()
+        ]
+    return list(photos)
 
 
 async def get_all_countries(db: AsyncSession) -> list[str]:

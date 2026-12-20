@@ -1,27 +1,49 @@
+from urllib.parse import urlencode
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.photos.models import Photo
-from app.photos.service import get_all_countries, get_photo, get_photos_with_gps, get_published_photos
+from app.photos.service import (
+    get_all_countries,
+    get_photo,
+    get_photos_with_gps,
+    get_published_photos,
+)
 from app.views import templates
 
 router = APIRouter(prefix="/photos", tags=["photos"])
 
 
+def _gallery_url(country: str | None = None, tag: str | None = None) -> str:
+    values = {"country": country, "tag": tag}
+    query = urlencode({key: value for key, value in values.items() if value})
+    return f"/photos/?{query}" if query else "/photos/"
+
+
 @router.get("/")
-async def photo_list(request: Request, country: str | None = None, db: AsyncSession = Depends(get_db)):
-    photos = await get_published_photos(db, country=country)
-    all_countries = await get_all_countries(db)
-
-    # HTMX 요청이면 그리드만 반환
-    if request.headers.get("HX-Request"):
-        return templates.TemplateResponse(
-            request, "photos/_grid.html", {"photos": photos, "active_country": country}
-        )
-
+async def photo_list(
+    request: Request,
+    country: str | None = None,
+    tag: str | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    partial = (
+        request.headers.get("HX-Request") == "true"
+        and request.headers.get("HX-History-Restore-Request") != "true"
+    )
     return templates.TemplateResponse(
-        request, "photos/index.html", {"photos": photos, "all_countries": all_countries, "active_country": country}
+        request,
+        "photos/_results.html" if partial else "photos/index.html",
+        {
+            "photos": await get_published_photos(db, country=country, tag=tag),
+            "all_countries": await get_all_countries(db),
+            "active_country": country,
+            "active_tag": tag,
+            "gallery_url": _gallery_url,
+        },
+        headers={"Vary": "HX-Request, HX-History-Restore-Request"},
     )
 
 
@@ -63,4 +85,6 @@ async def photo_data(photo: Photo = Depends(published_photo)):
 
 @router.get("/{photo_id}")
 async def photo_detail(request: Request, photo: Photo = Depends(published_photo)):
-    return templates.TemplateResponse(request, "photos/detail.html", {"photo": photo})
+    return templates.TemplateResponse(
+        request, "photos/detail.html", {"photo": photo, "gallery_url": _gallery_url}
+    )

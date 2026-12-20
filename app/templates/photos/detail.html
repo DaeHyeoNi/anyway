@@ -85,7 +85,7 @@
     {% if photo.ai_tags %}
     <div class="flex flex-wrap gap-2">
         {% for tag in photo.ai_tags %}
-        <a href="/photos/?tag={{ tag }}"
+        <a href="{{ gallery_url(tag=tag) }}"
            class="text-xs text-neutral-400 border border-neutral-200 px-3 py-1 rounded-full hover:border-neutral-400 transition">
             {{ tag }}
         </a>

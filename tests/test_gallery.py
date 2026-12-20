@@ -1,4 +1,5 @@
 from datetime import datetime
+from urllib.parse import urlencode
 
 import pytest
 
@@ -37,3 +38,64 @@ async def test_unpublished_photo_only_visible_in_admin(admin, database, photo):
     assert (await admin.get(f"/photos/{photo.id}/data")).status_code == 404
     assert photo.title not in (await admin.get("/photos/")).text
     assert photo.title in (await admin.get(f"/manage/photos/{photo.id}/edit")).text
+
+
+async def test_tag_and_country_are_exact_and_keep_filter_state(client, database, photo):
+    tag = "밤 & 낮 #1 + 50%"
+    photo.ai_tags = [tag]
+    photo.location = "Somewhere,  Guinea "
+    async with database() as db:
+        db.add(photo)
+        for name, country, value, published in [
+            ("other-country", "Papua New Guinea", tag, True),
+            ("other-tag", "Guinea", tag + " extra", True),
+            ("no-tag", "Guinea", None, True),
+            ("private-photo", "Guinea", tag, False),
+        ]:
+            db.add(
+                Photo(
+                    filename=f"{name}.jpg",
+                    storage_url=f"/{name}.jpg",
+                    title=name,
+                    location=f"City,{country}",
+                    ai_tags=[value] if value else None,
+                    is_published=published,
+                )
+            )
+        await db.commit()
+
+    detail = await client.get(f"/photos/{photo.id}")
+    query = urlencode({"tag": tag})
+    assert f'href="/photos/?{query}"' in detail.text
+    tagged = await client.get(f"/photos/?{query}")
+    assert photo.title in tagged.text and "other-country" in tagged.text
+    assert "other-tag" not in tagged.text and "private-photo" not in tagged.text
+    assert f'href="/photos/?country=Guinea&amp;{query}"' in tagged.text
+
+    url = f"/photos/?country=Guinea&{query}"
+    partial = await client.get(url, headers={"HX-Request": "true"})
+    assert "<!DOCTYPE" not in partial.text
+    assert 'id="grid"' in partial.text
+    assert 'aria-current="page"' in partial.text
+    assert 'href="/photos/?country=Guinea"' in partial.text
+    assert photo.title in partial.text
+    assert "other-country" not in partial.text and "no-tag" not in partial.text
+    assert "HX-Request" in partial.headers["Vary"]
+    restored = await client.get(
+        url, headers={"HX-Request": "true", "HX-History-Restore-Request": "true"}
+    )
+    assert "<!DOCTYPE html>" in restored.text
+    assert photo.title in restored.text
+
+
+async def test_country_wildcards_are_literal(client, database, photo):
+    photo.location = "City, A_B%"
+    async with database() as db:
+        db.add(photo)
+        await db.commit()
+    assert (
+        photo.title in (await client.get("/photos/", params={"country": "A_B%"})).text
+    )
+    assert (
+        photo.title not in (await client.get("/photos/", params={"country": "%"})).text
+    )

@@ -1,0 +1,26 @@
+{% if all_countries or active_country or active_tag %}
+<nav aria-label="사진 필터" class="flex flex-wrap gap-2"
+     hx-boost="true" hx-target="#results" hx-push-url="true" hx-sync="#results:replace">
+    {% if active_tag %}
+    <a href="{{ gallery_url(country=active_country) }}"
+       aria-label="{{ active_tag }} 태그 해제"
+       class="text-xs px-3 py-1 rounded-full bg-neutral-800 text-white break-all">
+        #{{ active_tag }} <span aria-hidden="true">×</span>
+    </a>
+    {% endif %}
+    {% if all_countries or active_country %}
+    {% for country in [none] + all_countries %}
+    {% set active = (country == active_country) or (not country and not active_country) %}
+    <a href="{{ gallery_url(country, active_tag) }}"
+       {% if active %}aria-current="page"{% endif %}
+       class="text-xs px-3 py-1 rounded-full border transition
+              {% if active %}border-neutral-800 text-neutral-800{% else %}border-neutral-200 text-neutral-500 hover:border-neutral-400{% endif %}">
+        {{ country or 'all' }}
+    </a>
+    {% endfor %}
+    {% endif %}
+</nav>
+{% endif %}
+<div id="grid" class="grid grid-cols-2 md:grid-cols-3 gap-2">
+    {% include "photos/_grid.html" %}
+</div>
