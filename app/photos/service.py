@@ -2,6 +2,7 @@ from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.config import settings
 from app.photos.geocoding import forward_geocode
@@ -64,9 +65,13 @@ async def get_photos_with_gps(db: AsyncSession) -> list[Photo]:
     return result.scalars().all()
 
 
-async def get_photo(photo_id: int, db: AsyncSession) -> Photo | None:
-    result = await db.execute(select(Photo).where(Photo.id == photo_id))
-    return result.scalar_one_or_none()
+async def get_photo(
+    photo_id: int, db: AsyncSession, *, expected_filename: str | None = None
+) -> Photo | None:
+    photo = await db.get(Photo, photo_id)
+    if photo and expected_filename is not None and photo.filename != expected_filename:
+        raise StaleDataError("사진 번호가 다른 파일에 재사용되었습니다.")
+    return photo
 
 
 async def get_all_photos_admin(db: AsyncSession) -> list[Photo]:
@@ -74,8 +79,10 @@ async def get_all_photos_admin(db: AsyncSession) -> list[Photo]:
     return result.scalars().all()
 
 
-async def update_photo(photo_id: int, data: dict, db: AsyncSession) -> Photo | None:
-    photo = await get_photo(photo_id, db)
+async def update_photo(
+    photo_id: int, data: dict, db: AsyncSession, *, expected_filename: str | None = None
+) -> Photo | None:
+    photo = await get_photo(photo_id, db, expected_filename=expected_filename)
     if not photo:
         return None
     location = data.get("location", "").strip() or None
@@ -104,20 +111,15 @@ async def update_photo(photo_id: int, data: dict, db: AsyncSession) -> Photo | N
     tags = [tag.strip() for tag in data.get("ai_tags", "").split(",") if tag.strip()]
     photo.ai_tags = list(dict.fromkeys(tags)) or None
     await db.commit()
-    await db.refresh(photo)
     return photo
 
 
 async def delete_photo(
     photo_id: int, db: AsyncSession, expected_filename: str | None = None
 ) -> bool:
-    photo = await get_photo(photo_id, db)
+    photo = await get_photo(photo_id, db, expected_filename=expected_filename)
     if not photo:
         return False
-    if expected_filename is not None and photo.filename != expected_filename:
-        raise InvalidPhoto(
-            "사진 목록이 변경됐습니다. 삭제 대상을 다시 확인해 주세요.", 409
-        )
     if Path(photo.filename).name != photo.filename or photo.filename in ("", ".", ".."):
         raise InvalidPhoto("사진 파일 이름을 확인해 주세요.", 409)
     thumbnail = thumbnail_name(photo.filename, photo.thumb_url)

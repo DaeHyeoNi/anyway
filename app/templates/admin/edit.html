@@ -20,6 +20,7 @@
 
     {% set values = submitted or photo %}
     <form method="post" action="/manage/photos/{{ photo.id }}/edit" class="flex flex-col gap-6">
+        <input type="hidden" name="filename" value="{{ photo.filename }}">
 
         {# 기본 정보 #}
         <div class="flex flex-col gap-3">
@@ -141,7 +142,9 @@
     <form id="delete-form" method="post" action="/manage/photos/{{ photo.id }}/delete" class="hidden">
         <input type="hidden" name="filename" value="{{ photo.filename }}">
     </form>
-    <form id="regenerate-tags-form" method="post" action="/manage/photos/{{ photo.id }}/regenerate-tags" class="hidden"></form>
+    <form id="regenerate-tags-form" method="post" action="/manage/photos/{{ photo.id }}/regenerate-tags" class="hidden">
+        <input type="hidden" name="filename" value="{{ photo.filename }}">
+    </form>
 
     <script>
     function deletePhoto() {

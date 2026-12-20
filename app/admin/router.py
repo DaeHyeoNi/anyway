@@ -4,6 +4,7 @@ import logging
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.admin.uploads import router as upload_router
 from app.auth.deps import RequireAdmin, has_admin_session
@@ -81,6 +82,19 @@ async def photo_list(
     return templates.TemplateResponse(request, "admin/photos.html", {"photos": photos})
 
 
+async def _photo_conflict(request: Request, db: AsyncSession):
+    await db.rollback()
+    return templates.TemplateResponse(
+        request,
+        "admin/photos.html",
+        {
+            "photos": await get_all_photos_admin(db),
+            "error": "사진 목록이 변경됐습니다. 작업할 사진을 다시 선택해 주세요.",
+        },
+        status_code=409,
+    )
+
+
 @router.get("/photos/{photo_id}/edit")
 async def edit_page(
     photo_id: int,
@@ -100,6 +114,7 @@ async def edit_page(
 async def edit_photo(
     photo_id: int,
     request: Request,
+    filename: str | None = Form(None),
     title: str = Form(""),
     description: str = Form(""),
     location: str = Form(""),
@@ -134,7 +149,9 @@ async def edit_photo(
         "longitude": longitude,
     }
     try:
-        photo = await update_photo(photo_id, data, db)
+        photo = await update_photo(photo_id, data, db, expected_filename=filename)
+    except StaleDataError:
+        return await _photo_conflict(request, db)
     except InvalidPhoto as exc:
         return templates.TemplateResponse(
             request,
@@ -165,6 +182,8 @@ async def delete_photo_route(
 ):
     try:
         await delete_photo(photo_id, db, expected_filename=filename)
+    except StaleDataError:
+        return await _photo_conflict(request, db)
     except InvalidPhoto as exc:
         error, status = str(exc), exc.status_code
     except Exception as exc:
@@ -185,16 +204,16 @@ async def delete_photo_route(
 async def regenerate_photo_tags(
     photo_id: int,
     request: Request,
+    filename: str | None = Form(None),
     _=Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    photo = await get_photo(photo_id, db)
-    if not photo:
-        return RedirectResponse("/manage/photos", status_code=303)
-
     success = None
     error = None
     try:
+        photo = await get_photo(photo_id, db, expected_filename=filename)
+        if not photo:
+            return RedirectResponse("/manage/photos", status_code=303)
         tags = await tags_for_photo(photo)
         if tags:
             photo.ai_tags = tags
@@ -202,6 +221,8 @@ async def regenerate_photo_tags(
             success = "AI 태그가 재생성되었습니다."
         else:
             error = "태그를 생성하지 못했습니다. 사진과 Gemini 설정을 확인해 주세요."
+    except StaleDataError:
+        return await _photo_conflict(request, db)
     except Exception as exc:
         logger.warning("태그 재생성 실패 (id=%d, %s)", photo_id, type(exc).__name__)
         await db.rollback()

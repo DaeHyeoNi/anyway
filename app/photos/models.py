@@ -11,6 +11,9 @@ class Photo(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     filename: Mapped[str] = mapped_column(String, nullable=False)
+    # SQLite가 삭제된 id를 재사용해도 ORM 쓰기는 처음 읽은 파일명까지 대조한다.
+    __mapper_args__ = {"version_id_col": filename, "version_id_generator": False}
+
     title: Mapped[str | None] = mapped_column(String)
     description: Mapped[str | None] = mapped_column(String)
 
