@@ -74,6 +74,64 @@ async def test_successful_transfer_switches_both_urls_and_cleans_files(
     assert not any(path.exists() for path in local_files(photo))
 
 
+async def test_previous_local_links_follow_transferred_original_and_thumbnail(
+    admin, database, r2
+):
+    photo = await post_photo(admin, database)
+    await admin.post("/manage/logout")
+    for folder, target in [
+        ("originals", photo.storage_url),
+        ("thumbnails", photo.thumb_url),
+    ]:
+        url = f"/storage/{folder}/{photo.filename}"
+        response = await admin.get(url)
+        assert response.status_code == 307
+        assert response.headers["location"] == target
+        assert (await admin.head(url)).status_code == 307
+    assert (await admin.get("/storage/originals/missing.jpg")).status_code == 404
+    async with database() as db:
+        (await db.get(Photo, photo.id)).is_published = False
+        await db.commit()
+    assert (await admin.get(url)).status_code == 404
+
+
+async def test_local_photo_links_require_publication_or_admin_login(admin, database):
+    photo = await post_photo(admin, database)
+    async with database() as db:
+        (await db.get(Photo, photo.id)).is_published = False
+        await db.commit()
+    response = await admin.get(photo.storage_url, headers={"Range": "bytes=0-15"})
+    assert response.status_code == 206
+    assert response.headers["cache-control"] == "private, no-cache"
+    assert response.content == jpeg()[:16]
+    assert (await admin.head(photo.thumb_url)).status_code == 200
+    await admin.post("/manage/logout")
+    for url in [photo.storage_url, photo.thumb_url]:
+        assert (await admin.get(url)).status_code == 404
+        assert (await admin.head(url)).status_code == 404
+
+
+async def test_unlisted_local_files_are_never_served(client):
+    path = Path(settings.storage_path) / "originals" / "unregistered.jpg"
+    path.write_bytes(jpeg())
+    try:
+        url = "/storage/originals/unregistered.jpg"
+        assert (await client.get(url)).status_code == 404
+        assert (await client.get("/storage/originals/.gitkeep")).status_code == 404
+        assert (await client.post(url)).status_code == 405
+    finally:
+        path.unlink()
+
+
+async def test_published_local_photo_is_visible_without_login(admin, database):
+    photo = await post_photo(admin, database)
+    await admin.post("/manage/logout")
+    response = await admin.get(photo.storage_url)
+    assert response.status_code == 200
+    assert response.content == jpeg()
+    assert (await admin.get(photo.thumb_url)).status_code == 200
+
+
 @pytest.mark.parametrize(
     "url", ["https://", "https://bad host/", "https://cdn.invalid/?test"]
 )

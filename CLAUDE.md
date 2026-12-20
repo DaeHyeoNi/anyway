@@ -23,7 +23,8 @@ uv run --frozen --with playwright==1.59.0 python -m pytest -q tests/browser_uplo
 
 | 경로 | 담당 코드 |
 |---|---|
-| `/`, `/static/`, `/storage/originals/`, `/storage/thumbnails/` | `app/main.py`와 `app/views.py` |
+| `/`, `/static/` | `app/main.py`와 `app/views.py` |
+| `/storage/originals/`, `/storage/thumbnails/` | `app/photos/media.py` |
 | `/photos/`, `/photos/map`, `/photos/{id}`, `/photos/{id}/data` | `app/photos/router.py`와 `service.py` |
 | `/manage`, 로그인, 목록, 수정, 삭제, 태그 재생성 | `app/admin/router.py` |
 | `/manage/photos/exif`, `/manage/photos/upload` | `app/admin/uploads.py` |
@@ -43,7 +44,9 @@ uv run --frozen --with playwright==1.59.0 python -m pytest -q tests/browser_uplo
 
 ## 갤러리
 
-공개 사진만 목록, 상세, 지도와 JSON에 노출합니다. 비공개 설정은 파일 URL의 접근 권한까지 변경하지 않습니다. 나라명은 지명의 마지막 쉼표 뒤에서, 태그는 JSON 배열의 개별 값에서 찾습니다. HTMX로 필터와 그리드를 함께 교체하고 Alpine.js가 팝업을 엽니다. 지도 마커에는 HTML 템플릿의 노드를 연결합니다.
+공개 사진만 목록, 상세, 지도와 JSON에 노출합니다. 로컬 사진 경로에서는 공개 여부와 관리자 세션을 확인한 뒤 파일을 제공하거나 이전된 CDN 주소로 연결합니다. 외부 공개 CDN의 직접 접근 권한은 해당 저장소에서 관리합니다.
+
+나라명은 지명의 마지막 쉼표 뒤에서, 태그는 JSON 배열의 개별 값에서 찾습니다. HTMX로 필터와 그리드를 함께 교체하고 Alpine.js가 팝업을 엽니다. 지도 마커에는 HTML 템플릿의 노드를 연결합니다.
 
 ## 데이터와 운영
 

@@ -11,7 +11,7 @@
 
 [Android 사진 선택기](https://developer.android.com/training/data-storage/shared/photo-picker/standard)는 기본적으로 EXIF 위치를 가릴 수 있습니다. [웹 파일 선택기](https://developer.mozilla.org/en-US/docs/Web/API/Window/showOpenFilePicker)는 지원 브라우저의 HTTPS 환경에서 사용하고, 그 밖의 환경에서는 파일 형식 제한이 없는 기본 입력창을 엽니다. 웹사이트는 전달 전에 지워진 GPS를 복원하거나 Google 포토 대신 특정 앱을 강제로 열 수 없습니다.
 
-**공개 범위**를 확인하세요. 업로드하면 사진과 촬영 위치가 공개됩니다. 비공개로 바꾸면 목록, 상세, 지도와 JSON 조회에서 제외됩니다. 이미 알려진 원본 및 썸네일 URL은 로컬 정적 파일 서버나 공개 CDN에서 계속 열릴 수 있습니다. 원본에는 EXIF가 남습니다.
+**공개 범위**를 확인하세요. 업로드하면 사진과 촬영 위치가 공개됩니다. 비공개로 바꾸면 목록, 상세, 지도와 JSON 조회에서 제외되며 로컬 사진 주소는 관리자만 열 수 있습니다. 이미 알려진 공개 R2/CDN 주소는 계속 열릴 수 있고 원본에는 EXIF가 남습니다.
 
 ## 로컬 개발
 
@@ -47,7 +47,7 @@ uv run --frozen uvicorn app.main:app --reload --port 8080
 - 원본과 JPEG 썸네일, DB 기록을 저장한 뒤 성공을 알립니다. 색상 추출, 위치 조회, AI 태그 생성, R2 이전은 뒤에서 실행합니다. HEIC/HEIF 원본은 보관하고 브라우저에는 JPEG를 표시합니다.
 - 지명 조회에는 OpenStreetMap Nominatim을 사용합니다. 역지오코딩에는 소수점 셋째 자리로 반올림한 좌표를 보냅니다. 좌표를 비우고 편집 화면에서 지명을 변경하면 입력한 지명으로 좌표를 검색합니다.
 - `GEMINI_API_KEY`가 있으면 EXIF를 제거한 축소본으로 태그를 생성합니다. 기본 모델은 `gemini-helium`이며 추론 수준을 `minimal`로 설정합니다. `GEMINI_MODEL`로 변경할 수 있습니다. [무료 등급 지원 및 과금 기준](https://aistudio.google.com/docs/models/gemini-helium#pricing)은 사용하는 API 프로젝트에서 확인하세요.
-- R2 사용 시 `R2_ENDPOINT`, `R2_ACCESS_KEY`, `R2_SECRET_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL`을 설정합니다. 두 파일의 전송과 DB 주소 변경이 모두 성공한 후 로컬 사본을 정리합니다. 연결 실패 시 로컬 경로를 유지합니다.
+- R2 사용 시 `R2_ENDPOINT`, `R2_ACCESS_KEY`, `R2_SECRET_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL`을 설정합니다. 공개 주소는 쿼리나 인증 정보가 없는 CDN 기본 URL이어야 합니다. 두 파일의 전송과 DB 주소 변경이 모두 성공한 후 로컬 사본을 정리합니다. 전송에 실패하면 로컬 경로를 유지하고, 이전이 완료되면 기존 로컬 주소도 새 주소로 연결합니다.
 
 ## 검증
 

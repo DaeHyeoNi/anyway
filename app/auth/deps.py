@@ -3,8 +3,12 @@ from fastapi import HTTPException, Request
 from app.config import settings
 
 
+def has_admin_session(request: Request) -> bool:
+    return bool(settings.admin_password and request.session.get("is_admin"))
+
+
 def get_current_admin(request: Request):
-    if not settings.admin_password or not request.session.get("is_admin"):
+    if not has_admin_session(request):
         raise HTTPException(status_code=302, headers={"Location": "/manage/login"})
     return True
 

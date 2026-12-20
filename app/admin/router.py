@@ -6,7 +6,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin.uploads import router as upload_router
-from app.auth.deps import RequireAdmin
+from app.auth.deps import RequireAdmin, has_admin_session
 from app.config import settings
 from app.database import get_db
 from app.photos.service import (
@@ -28,7 +28,7 @@ require_admin = RequireAdmin()
 
 @router.get("/login")
 async def login_page(request: Request):
-    if settings.admin_password and request.session.get("is_admin"):
+    if has_admin_session(request):
         return RedirectResponse("/manage", status_code=302)
     return templates.TemplateResponse(request, "admin/login.html", {"error": None})
 

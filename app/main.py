@@ -10,6 +10,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.admin.router import router as admin_router
 from app.config import settings
 from app.photos.images import FORMATS
+from app.photos.media import PhotoFiles
 from app.photos.router import router as photos_router
 from app.tools.router import router as tools_router
 from app.views import STATIC_DIR, templates
@@ -28,7 +29,7 @@ for extension, media_type in FORMATS.values():
 for folder in ("originals", "thumbnails"):
     directory = Path(settings.storage_path) / folder
     directory.mkdir(parents=True, exist_ok=True)
-    app.mount(f"/storage/{folder}", StaticFiles(directory=directory), name=folder)
+    app.mount(f"/storage/{folder}", PhotoFiles(directory), name=folder)
 
 
 @app.get("/")
