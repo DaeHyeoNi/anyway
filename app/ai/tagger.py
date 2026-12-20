@@ -6,6 +6,7 @@ from datetime import date
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
+from typing import BinaryIO
 
 from google import genai
 from google.genai import types
@@ -34,9 +35,9 @@ Rules:
 - Generate between 8 and 15 tags per image, all in lowercase English."""
 
 
-def _tag_image(image_path: Path) -> bytes:
+def _tag_image(source: Path | BinaryIO) -> bytes:
     """EXIF·GPS를 제외한 작은 JPEG만 태깅 서비스에 보낸다."""
-    with Image.open(image_path) as image:
+    with Image.open(source) as image:
         image.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
         preview = ImageOps.exif_transpose(image).convert("RGB")
         preview.info.clear()
@@ -60,7 +61,7 @@ def _parse_tags(response: types.GenerateContentResponse) -> list[str]:
     return list(dict.fromkeys(tag for tag in tags if tag))[:15]
 
 
-async def generate_tags(image_path: Path) -> list[str]:
+async def generate_tags(image_path: Path | BinaryIO) -> list[str]:
     if not settings.gemini_api_key:
         return []
 
