@@ -9,6 +9,7 @@ from app.ai.tagger import generate_tags
 from app.config import settings
 from app.photos.images import thumbnail_name
 from app.photos.models import Photo
+from app.storage import public_base_url
 
 
 async def tags_for_photo(photo: Photo) -> list[str]:
@@ -24,7 +25,7 @@ async def tags_for_photo(photo: Photo) -> list[str]:
         if path.is_file():
             return await generate_tags(path)
 
-    public = settings.r2_public_url.rstrip("/")
+    public = public_base_url()
     if not public:
         return []
     # R2로 이전한 사진은 설정된 저장소의 썸네일을 먼저 요청한다.

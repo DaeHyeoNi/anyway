@@ -8,7 +8,7 @@ from app.photos.geocoding import forward_geocode
 from app.photos.images import thumbnail_name
 from app.photos.models import Photo
 from app.photos.validation import InvalidPhoto, coordinates, iso_speed, with_date
-from app.storage import delete_file, is_r2_enabled
+from app.storage import delete_file, is_r2_enabled, public_base_url
 
 
 async def get_published_photos(
@@ -125,7 +125,7 @@ async def delete_photo(
     local = photo.storage_url.startswith("/storage/")
     if not local and not is_r2_enabled():
         raise InvalidPhoto("R2 연결 설정이 없어 사진을 삭제할 수 없습니다.", 503)
-    base = "/storage" if local else settings.r2_public_url.rstrip("/")
+    base = "/storage" if local else public_base_url()
     if photo.storage_url != f"{base}/{original_key}" or (
         photo.thumb_url and photo.thumb_url != f"{base}/{thumb_key}"
     ):

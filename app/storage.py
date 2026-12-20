@@ -5,10 +5,30 @@ from pathlib import Path
 
 import boto3
 from botocore.exceptions import ClientError
+from pydantic import AnyHttpUrl, ValidationError
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+def public_base_url() -> str | None:
+    """파일 키를 덧붙일 수 있는 공개 저장소 주소만 사용한다."""
+    value = settings.r2_public_url
+    if not value.startswith(("http://", "https://")) or any(c.isspace() for c in value):
+        return None
+    try:
+        parsed = AnyHttpUrl(value)
+    except ValidationError:
+        return None
+    if (
+        parsed.username
+        or parsed.password
+        or parsed.query is not None
+        or parsed.fragment is not None
+    ):
+        return None
+    return str(parsed).rstrip("/")
 
 
 def is_r2_enabled() -> bool:
@@ -17,7 +37,7 @@ def is_r2_enabled() -> bool:
         and settings.r2_access_key
         and settings.r2_secret_key
         and settings.r2_bucket
-        and settings.r2_public_url.startswith(("https://", "http://"))
+        and public_base_url()
     )
 
 
@@ -49,8 +69,11 @@ def _delete_sync(key: str) -> None:
 
 async def upload_file(key: str, path: Path, content_type: str) -> str:
     """R2에 파일 업로드 후 public URL 반환"""
+    public = public_base_url()
+    if not public:
+        raise ValueError("R2 공개 주소를 확인해 주세요.")
     await asyncio.to_thread(_upload_sync, key, path, content_type)
-    return f"{settings.r2_public_url.rstrip('/')}/{key}"
+    return f"{public}/{key}"
 
 
 async def delete_file(key: str) -> None:

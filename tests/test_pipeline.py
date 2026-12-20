@@ -74,6 +74,18 @@ async def test_successful_transfer_switches_both_urls_and_cleans_files(
     assert not any(path.exists() for path in local_files(photo))
 
 
+@pytest.mark.parametrize(
+    "url", ["https://", "https://bad host/", "https://cdn.invalid/?test"]
+)
+async def test_incomplete_public_url_never_disposes_local_images(
+    admin, database, r2, monkeypatch, url
+):
+    monkeypatch.setattr(settings, "r2_public_url", url)
+    photo = await post_photo(admin, database)
+    r2.put_object.assert_not_called()
+    assert all(path.exists() for path in local_files(photo))
+
+
 async def test_migration_retries_png_with_correct_mime_and_keeps_source(
     admin, database, r2
 ):
