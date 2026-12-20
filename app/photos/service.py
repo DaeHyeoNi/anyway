@@ -5,18 +5,16 @@ import uuid
 from pathlib import Path
 
 from PIL import Image, ImageOps
-from pillow_heif import register_heif_opener
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.ai.analyzer import extract_color_palette, extract_exif, forward_geocode, reverse_geocode
+from app.ai.analyzer import extract_color_palette, forward_geocode, reverse_geocode
 from app.ai.tagger import generate_tags
 from app.config import settings
+from app.photos.metadata import extract_exif
 from app.photos.models import Photo
 from app.photos.transfer import transfer_to_r2
 from app.storage import delete_file, is_r2_enabled
-
-register_heif_opener()
 
 logger = logging.getLogger(__name__)
 
