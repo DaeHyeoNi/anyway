@@ -20,8 +20,9 @@ from app.ai.analyzer import reverse_geocode
 from app.auth.deps import RequireAdmin
 from app.config import settings
 from app.database import get_db
-from app.photos.images import InvalidPhoto, preview_metadata
+from app.photos.images import preview_metadata
 from app.photos.uploads import create_photo_from_upload, process_photo_pipeline
+from app.photos.validation import InvalidPhoto
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/photos", dependencies=[Depends(RequireAdmin())])
@@ -72,6 +73,8 @@ async def upload_photo(
     files: list[UploadFile],
     title: str = Form(""),
     location: str = Form(""),
+    latitude: str = Form(""),
+    longitude: str = Form(""),
     camera: str = Form(""),
     taken_at: str = Form(""),
     description: str = Form(""),
@@ -80,6 +83,8 @@ async def upload_photo(
     fields = {
         "title": title.strip(),
         "location": location.strip(),
+        "latitude": latitude.strip(),
+        "longitude": longitude.strip(),
         "camera": camera.strip(),
         "taken_at": taken_at.strip(),
         "description": description.strip(),

@@ -94,7 +94,7 @@
     {% endif %}
 
     {# 지도 (GPS 있을 때) #}
-    {% if photo.latitude and photo.longitude %}
+    {% if photo.latitude is not none and photo.longitude is not none %}
     <div id="map" class="w-full h-64 rounded overflow-hidden"></div>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

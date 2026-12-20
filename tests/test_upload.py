@@ -220,3 +220,68 @@ async def test_anonymous_upload_rejected(client, database, endpoint, field):
     assert response.status_code == 302
     assert response.headers["location"] == "/manage/login"
     assert await photos(database) == []
+
+
+async def test_manual_position_round_trip_without_gps(admin, database):
+    fields = {"location": "Equator", "latitude": "0", "longitude": "20"}
+    await admin.post(
+        UPLOAD, files={"files": ("a.jpg", image_bytes(with_exif=True))}, data=fields
+    )
+    (photo,) = await photos(database)
+    assert (photo.latitude, photo.longitude) == (0, 20)
+    assert 'id="map"' in (await admin.get(f"/photos/{photo.id}")).text
+    url = f"/manage/photos/{photo.id}/edit"
+    assert 'value="0.0"' in (await admin.get(url)).text
+    response = await admin.post(
+        url,
+        data={
+            **fields,
+            "title": "Title",
+            "taken_at": "2024-02-29",
+            "is_published": "on",
+        },
+    )
+    assert response.status_code == 200
+    (updated,) = await photos(database)
+    assert updated.taken_at == datetime(2024, 2, 29, 12, 34, 56)
+    assert (updated.latitude, updated.longitude) == (0, 20)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"latitude": "10"},
+        {"longitude": "0"},
+        {"latitude": "NaN", "longitude": "0"},
+        {"latitude": "91", "longitude": "12"},
+        {"latitude": "0", "longitude": "-181"},
+        {"taken_at": "2025-02-30"},
+    ],
+)
+async def test_invalid_fields_do_not_create_or_change_records(admin, database, fields):
+    response = await admin.post(
+        UPLOAD,
+        files={"files": ("a.jpg", image_bytes())},
+        data=fields,
+        headers={"Accept": "application/json"},
+    )
+    assert response.status_code == 422
+    assert await photos(database) == []
+    await admin.post(
+        UPLOAD, files={"files": ("a.jpg", image_bytes())}, data={"title": "Before"}
+    )
+    (photo,) = await photos(database)
+    response = await admin.post(
+        f"/manage/photos/{photo.id}/edit",
+        data={**fields, "title": "Changed", "description": "Draft"},
+    )
+    assert response.status_code == 422
+    assert "Changed" in response.text and "Draft" in response.text
+    (original,) = await photos(database)
+    assert original.title == "Before"
+
+
+async def test_edit_deleted_photo_returns_to_admin_list(admin):
+    response = await admin.post("/manage/photos/5/edit", data={"title": "Deleted"})
+    assert response.status_code == 303
+    assert response.headers["location"] == "/manage/photos"

@@ -52,6 +52,17 @@
                        class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
             </div>
 
+            <div class="grid grid-cols-2 gap-2">
+                <label class="text-xs text-neutral-500">위도
+                    <input type="number" name="latitude" min="-90" max="90" step="any" x-model="meta.latitude"
+                           class="w-full border border-neutral-200 rounded px-3 py-2 text-sm">
+                </label>
+                <label class="text-xs text-neutral-500">경도
+                    <input type="number" name="longitude" min="-180" max="180" step="any" x-model="meta.longitude"
+                           class="w-full border border-neutral-200 rounded px-3 py-2 text-sm">
+                </label>
+            </div>
+
             <div class="flex flex-col gap-1">
                 <label class="text-xs text-neutral-400">카메라</label>
                 <input type="text" name="camera" x-model="meta.camera" placeholder="예: Galaxy S25+"
@@ -85,7 +96,7 @@ function uploadForm() {
     return {
         files: [],
         loading: false,
-        meta: { title: '', location: '', camera: '', taken_at: '', description: '' },
+        meta: { title: '', location: '', latitude: '', longitude: '', camera: '', taken_at: '', description: '' },
 
         async handleFiles(fileList) {
             this.files = Array.from(fileList);
@@ -113,6 +124,8 @@ function uploadForm() {
             this.files.forEach(f => fd.append('files', f));
             fd.append('title', this.meta.title);
             fd.append('location', this.meta.location);
+            fd.append('latitude', this.meta.latitude);
+            fd.append('longitude', this.meta.longitude);
             fd.append('camera', this.meta.camera);
             fd.append('taken_at', this.meta.taken_at);
             fd.append('description', this.meta.description);

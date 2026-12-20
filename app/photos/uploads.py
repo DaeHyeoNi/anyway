@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-from datetime import date, datetime, time
 from typing import BinaryIO
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,9 +10,10 @@ from starlette.concurrency import run_in_threadpool
 from app.ai.analyzer import extract_color_palette, reverse_geocode
 from app.ai.tagger import generate_tags
 from app.database import AsyncSessionLocal
-from app.photos.images import InvalidPhoto, PreparedImage, prepare_image
+from app.photos.images import PreparedImage, prepare_image
 from app.photos.models import Photo
 from app.photos.transfer import transfer_to_r2
+from app.photos.validation import coordinates, with_date
 from app.storage import is_r2_enabled
 
 logger = logging.getLogger(__name__)
@@ -22,23 +22,17 @@ logger = logging.getLogger(__name__)
 _decode_slots = asyncio.Semaphore(2)
 
 
-def with_date(value: str, original: datetime | None) -> datetime:
-    """날짜만 입력하는 폼에서 EXIF의 시·분·초를 보존한다."""
-    try:
-        day = date.fromisoformat(value)
-    except ValueError as exc:
-        raise InvalidPhoto("촬영일을 확인해 주세요.", 422) from exc
-    return datetime.combine(day, original.time() if original else time.min)
-
-
 async def create_photo_from_upload(
     stream: BinaryIO, db: AsyncSession, fields: dict
 ) -> tuple[Photo, PreparedImage]:
+    manual = coordinates(fields.get("latitude", ""), fields.get("longitude", ""))
     async with _decode_slots:
         files = await run_in_threadpool(prepare_image, stream)
 
     try:
         metadata = files.metadata.copy()
+        if manual:
+            metadata.update(latitude=manual[0], longitude=manual[1])
         if fields.get("camera"):
             metadata["camera"] = fields["camera"]
         if fields.get("taken_at"):

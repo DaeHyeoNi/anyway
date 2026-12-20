@@ -11,6 +11,7 @@ from app.auth.deps import RequireAdmin
 from app.config import settings
 from app.database import get_db
 from app.photos.service import delete_photo, get_all_photos_admin, get_photo, update_photo
+from app.photos.validation import InvalidPhoto
 
 logger = logging.getLogger(__name__)
 
@@ -99,10 +100,19 @@ async def edit_photo(
         "ai_tags": ai_tags,
         "latitude": latitude, "longitude": longitude,
     }
-    photo = await update_photo(photo_id, data, db)
+    try:
+        photo = await update_photo(photo_id, data, db)
+    except InvalidPhoto as exc:
+        return templates.TemplateResponse(
+            request, "admin/edit.html",
+            {"photo": await get_photo(photo_id, db), "submitted": data, "error": str(exc)},
+            status_code=exc.status_code,
+        )
+    if not photo:
+        return RedirectResponse("/manage/photos", status_code=303)
     return templates.TemplateResponse(
         request, "admin/edit.html",
-        {"photo": photo, "success": "저장됐습니다." if photo else None, "error": None}
+        {"photo": photo, "success": "저장됐습니다.", "error": None}
     )
 
 

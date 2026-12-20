@@ -7,10 +7,13 @@ from app.ai.analyzer import forward_geocode
 from app.config import settings
 from app.photos.images import thumbnail_name
 from app.photos.models import Photo
+from app.photos.validation import coordinates, iso_speed, with_date
 from app.storage import delete_file, is_r2_enabled
 
 
-async def get_published_photos(db: AsyncSession, country: str | None = None) -> list[Photo]:
+async def get_published_photos(
+    db: AsyncSession, country: str | None = None
+) -> list[Photo]:
     stmt = select(Photo).where(Photo.is_published.is_(True))
     if country:
         safe_country = country.replace("%", r"\%").replace("_", r"\_")
@@ -23,7 +26,9 @@ async def get_published_photos(db: AsyncSession, country: str | None = None) -> 
 async def get_all_countries(db: AsyncSession) -> list[str]:
     """location 마지막 쉼표 뒤 나라명 추출 (중복 제거, 알파벳순)"""
     result = await db.execute(
-        select(Photo.location).where(Photo.is_published.is_(True), Photo.location.is_not(None))
+        select(Photo.location).where(
+            Photo.is_published.is_(True), Photo.location.is_not(None)
+        )
     )
     country_set = set()
     for (location,) in result:
@@ -51,9 +56,7 @@ async def get_photo(photo_id: int, db: AsyncSession) -> Photo | None:
 
 
 async def get_all_photos_admin(db: AsyncSession) -> list[Photo]:
-    result = await db.execute(
-        select(Photo).order_by(Photo.created_at.desc())
-    )
+    result = await db.execute(select(Photo).order_by(Photo.created_at.desc()))
     return result.scalars().all()
 
 
@@ -61,44 +64,31 @@ async def update_photo(photo_id: int, data: dict, db: AsyncSession) -> Photo | N
     photo = await get_photo(photo_id, db)
     if not photo:
         return None
-    from datetime import datetime
-    prev_location = photo.location
-    for field in ("title", "description", "location", "camera", "lens", "focal_length", "aperture", "shutter_speed"):
-        val = data.get(field, "").strip()
-        setattr(photo, field, val or None)
+    location = data.get("location", "").strip() or None
+    date_input = data.get("taken_at", "").strip()
+    taken_at = with_date(date_input, photo.taken_at) if date_input else None
+    iso = iso_speed(data.get("iso", "").strip())
+    coords = coordinates(data.get("latitude", ""), data.get("longitude", ""))
+    if coords is None and location and location != photo.location:
+        coords = await forward_geocode(location)
 
-    # 좌표 직접 입력값 우선, 없으면 location forward geocoding
-    def _to_float(v):
-        try:
-            return float(v.strip())
-        except (ValueError, AttributeError):
-            return None
-
-    manual_lat = _to_float(data.get("latitude"))
-    manual_lon = _to_float(data.get("longitude"))
-
-    if manual_lat is not None and manual_lon is not None:
-        photo.latitude, photo.longitude = manual_lat, manual_lon
-    elif photo.location and photo.location != prev_location:
-        coords = await forward_geocode(photo.location)
-        if coords:
-            photo.latitude, photo.longitude = coords
-    elif not photo.location:
-        photo.latitude = None
-        photo.longitude = None
-    iso = data.get("iso", "").strip()
-    photo.iso = int(iso) if iso.isdigit() else None
-    taken_at = data.get("taken_at", "").strip()
-    if taken_at:
-        try:
-            photo.taken_at = datetime.strptime(taken_at, "%Y-%m-%d")
-        except ValueError:
-            pass
-    else:
-        photo.taken_at = None
+    for field in (
+        "title",
+        "description",
+        "camera",
+        "lens",
+        "focal_length",
+        "aperture",
+        "shutter_speed",
+    ):
+        setattr(photo, field, data.get(field, "").strip() or None)
+    photo.location = location
+    photo.latitude, photo.longitude = coords or (None, None)
+    photo.iso = iso
+    photo.taken_at = taken_at
     photo.is_published = data.get("is_published") == "on"
-    tags_raw = data.get("ai_tags", "").strip()
-    photo.ai_tags = [t.strip() for t in tags_raw.split(",") if t.strip()] or None
+    tags = [tag.strip() for tag in data.get("ai_tags", "").split(",") if tag.strip()]
+    photo.ai_tags = list(dict.fromkeys(tags)) or None
     await db.commit()
     await db.refresh(photo)
     return photo

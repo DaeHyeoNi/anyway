@@ -15,6 +15,7 @@ from PIL.ExifTags import Base as Tag
 
 from app.config import settings
 from app.photos.metadata import read_metadata
+from app.photos.validation import InvalidPhoto
 
 logger = logging.getLogger(__name__)
 
@@ -25,12 +26,6 @@ FORMATS = {
     "WEBP": (".webp", "image/webp"),
     "HEIF": (".heic", "image/heic"),
 }
-
-
-class InvalidPhoto(ValueError):
-    def __init__(self, message: str, status_code: int = 400):
-        super().__init__(message)
-        self.status_code = status_code
 
 
 @dataclass(frozen=True)
@@ -64,7 +59,7 @@ def open_photo(stream: BinaryIO):
     size = stream.seek(0, SEEK_END)
     stream.seek(0)
     if not size:
-        raise InvalidPhoto("빈 파일입니다.")
+        raise InvalidPhoto("빈 파일입니다.", 400)
     if size > settings.max_upload_bytes:
         raise InvalidPhoto("파일 용량이 제한을 초과합니다.", 413)
     try:
@@ -84,7 +79,7 @@ def open_photo(stream: BinaryIO):
             "JPEG, PNG, WebP 또는 HEIC 사진을 선택해 주세요.", 415
         ) from exc
     except (OSError, ValueError, SyntaxError, EOFError) as exc:
-        raise InvalidPhoto("사진이 손상되었거나 끝까지 읽을 수 없습니다.") from exc
+        raise InvalidPhoto("사진이 손상되었거나 끝까지 읽을 수 없습니다.", 400) from exc
 
 
 def preview_metadata(stream: BinaryIO) -> dict:
