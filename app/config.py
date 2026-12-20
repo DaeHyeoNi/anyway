@@ -1,6 +1,6 @@
 import logging
 
-from pydantic import model_validator
+from pydantic import PositiveInt, model_validator
 from pydantic_settings import BaseSettings
 
 _logger = logging.getLogger(__name__)
@@ -14,6 +14,8 @@ class Settings(BaseSettings):
 
     storage_path: str = "storage"
     thumb_size: tuple[int, int] = (800, 800)
+    max_upload_bytes: PositiveInt = 100_000_000
+    max_photo_pixels: PositiveInt = 80_000_000
 
     # Admin 인증
     admin_id: str = "admin"

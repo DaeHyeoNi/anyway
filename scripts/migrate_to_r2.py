@@ -1,88 +1,56 @@
-"""로컬 스토리지 사진 → R2 마이그레이션
+"""로컬에 남은 사진을 R2에 복사한다. 실행 후에도 로컬 파일은 보존한다.
+
 사용법: uv run python scripts/migrate_to_r2.py
 """
+
 import asyncio
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
-
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-from sqlalchemy.orm import sessionmaker
 
-from app.config import settings
-from app.photos.models import Photo
-from app.storage import delete_file, is_r2_enabled, upload_file
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
-async def migrate():
+async def migrate() -> int:
+    from app.config import settings
+    from app.database import AsyncSessionLocal
+    from app.photos.images import FORMATS, open_photo, thumbnail_name
+    from app.photos.models import Photo
+    from app.photos.transfer import transfer_to_r2
+    from app.storage import is_r2_enabled
+
     if not is_r2_enabled():
-        print("R2 설정이 없습니다. .env를 확인하세요.")
-        sys.exit(1)
+        print("R2 연결 설정과 R2_PUBLIC_URL을 확인해 주세요.")
+        return 1
 
-    engine = create_async_engine(settings.database_url)
-    Session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with AsyncSessionLocal() as db:
+        photos = list(
+            await db.scalars(
+                select(Photo).where(Photo.storage_url.startswith("/storage/"))
+            )
+        )
 
-    storage = Path(settings.storage_path)
+    root = Path(settings.storage_path)
+    successes = 0
+    for photo in photos:
+        original = root / "originals" / photo.filename
+        thumb = root / "thumbnails" / thumbnail_name(photo.filename, photo.thumb_url)
+        if not original.is_file() or not thumb.is_file():
+            print(f"[보류] 사진 {photo.id} 원본 또는 썸네일 없음")
+            continue
+        try:
+            with original.open("rb") as stream, open_photo(stream) as (image, _):
+                content_type = FORMATS[image.format][1]
+        except (OSError, ValueError):
+            print(f"[보류] 사진 {photo.id} 파일 확인 필요")
+            continue
+        if await transfer_to_r2(photo.id, original, thumb, content_type):
+            successes += 1
 
-    async with Session() as db:
-        result = await db.execute(select(Photo))
-        photos = result.scalars().all()
-
-    print(f"총 {len(photos)}장 확인")
-
-    ok, skip, fail = 0, 0, 0
-
-    async with Session() as db:
-        for photo in photos:
-            # 이미 R2 URL이면 스킵
-            if photo.storage_url and not photo.storage_url.startswith("/storage"):
-                print(f"  [SKIP] {photo.filename} — 이미 R2")
-                skip += 1
-                continue
-
-            orig_path = storage / "originals" / photo.filename
-            thumb_path = storage / "thumbnails" / photo.filename
-
-            if not orig_path.exists():
-                print(f"  [SKIP] {photo.filename} — 로컬 파일 없음")
-                skip += 1
-                continue
-
-            try:
-                orig_bytes = orig_path.read_bytes()
-                new_storage_url = await upload_file(
-                    f"originals/{photo.filename}", orig_bytes, "image/jpeg"
-                )
-
-                if thumb_path.exists():
-                    thumb_bytes = thumb_path.read_bytes()
-                    new_thumb_url = await upload_file(
-                        f"thumbnails/{photo.filename}", thumb_bytes, "image/jpeg"
-                    )
-                else:
-                    new_thumb_url = new_storage_url
-
-                photo.storage_url = new_storage_url
-                photo.thumb_url = new_thumb_url
-                db.add(photo)
-
-                print(f"  [OK] {photo.filename}")
-                ok += 1
-
-            except Exception as e:
-                print(f"  [FAIL] {photo.filename}: {e}")
-                fail += 1
-
-        await db.commit()
-
-    print(f"\n완료 — 성공: {ok}, 스킵: {skip}, 실패: {fail}")
-
-    if ok > 0:
-        print("\n로컬 파일 삭제하려면 아래 명령 실행:")
-        print("  rm -rf storage/originals/* storage/thumbnails/*")
+    print(f"대상 {len(photos)}장 중 {successes}장 이전 완료. 로컬 파일은 보존했습니다.")
+    return int(successes != len(photos))
 
 
 if __name__ == "__main__":
-    asyncio.run(migrate())
+    sys.exit(asyncio.run(migrate()))

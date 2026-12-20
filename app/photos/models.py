@@ -42,6 +42,13 @@ class Photo(Base):
 
     album_photos: Mapped[list["AlbumPhoto"]] = relationship(back_populates="photo")
 
+    @property
+    def display_url(self) -> str:
+        """HEIC 원본은 그대로 보관하고 갤러리에는 호환되는 JPEG를 표시한다."""
+        if self.thumb_url and self.filename.lower().endswith((".heic", ".heif")):
+            return self.thumb_url
+        return self.storage_url
+
 
 class Album(Base):
     __tablename__ = "albums"

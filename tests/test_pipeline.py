@@ -74,6 +74,43 @@ async def test_successful_transfer_switches_both_urls_and_cleans_files(
     assert not any(path.exists() for path in local_files(photo))
 
 
+async def test_migration_retries_png_with_correct_mime_and_keeps_source(
+    admin, database, r2
+):
+    from scripts.migrate_to_r2 import migrate
+
+    stream = BytesIO()
+    Image.new("RGBA", (80, 40), "teal").save(stream, "PNG")
+    r2.put_object.side_effect = OSError("offline")
+    await admin.post(
+        "/manage/photos/upload",
+        files={"files": ("name.jpg", stream.getvalue(), "image/jpeg")},
+    )
+    async with database() as db:
+        photo = (await db.scalars(select(Photo))).one()
+    original = Path(settings.storage_path) / "originals" / photo.filename
+    thumb = (
+        Path(settings.storage_path) / "thumbnails" / original.with_suffix(".jpg").name
+    )
+    assert original.exists() and thumb.exists()
+    r2.reset_mock(side_effect=True)
+    assert await migrate() == 0
+    assert await migrate() == 0
+    assert original.exists() and thumb.exists()
+    assert [call.kwargs["ContentType"] for call in r2.put_object.call_args_list] == [
+        "image/png",
+        "image/jpeg",
+    ]
+    async with database() as db:
+        photo = await db.get(Photo, photo.id)
+        assert (
+            photo.storage_url == f"https://media.example.org/originals/{original.name}"
+        )
+        assert photo.thumb_url == f"https://media.example.org/thumbnails/{thumb.name}"
+    assert (await admin.post(f"/manage/photos/{photo.id}/delete")).status_code == 302
+    assert r2.delete_object.call_args.kwargs["Key"] == f"thumbnails/{thumb.name}"
+
+
 async def test_missing_r2_public_url_uses_local_storage(
     admin, database, r2, monkeypatch
 ):
@@ -118,7 +155,7 @@ async def test_tagging_error_does_not_block_transfer(
     admin, database, r2, monkeypatch, caplog
 ):
     monkeypatch.setattr(
-        "app.photos.service.generate_tags",
+        "app.photos.uploads.generate_tags",
         AsyncMock(side_effect=RuntimeError("offline")),
     )
     photo = await post_photo(admin, database)

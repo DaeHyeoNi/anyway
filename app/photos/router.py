@@ -46,6 +46,7 @@ async def photo_data(photo: Photo = Depends(published_photo)):
         "id": photo.id,
         "title": photo.title,
         "storage_url": photo.storage_url,
+        "display_url": photo.display_url,
         "thumb_url": photo.thumb_url,
         "location": photo.location,
         "taken_at": f"{taken.year}. {taken.month}. {taken.day}." if taken else None,

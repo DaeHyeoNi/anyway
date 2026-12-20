@@ -32,14 +32,11 @@ def _get_client():
     )
 
 
-def _upload_sync(key: str, data: Path | bytes, content_type: str) -> None:
-    client = _get_client()
-    params = dict(Bucket=settings.r2_bucket, Key=key, ContentType=content_type)
-    if isinstance(data, Path):
-        with data.open("rb") as stream:
-            client.put_object(**params, Body=stream)
-    else:
-        client.put_object(**params, Body=data)
+def _upload_sync(key: str, path: Path, content_type: str) -> None:
+    with path.open("rb") as stream:
+        _get_client().put_object(
+            Bucket=settings.r2_bucket, Key=key, Body=stream, ContentType=content_type
+        )
 
 
 def _delete_sync(key: str) -> None:
@@ -50,9 +47,9 @@ def _delete_sync(key: str) -> None:
         raise
 
 
-async def upload_file(key: str, data: Path | bytes, content_type: str) -> str:
+async def upload_file(key: str, path: Path, content_type: str) -> str:
     """R2에 파일 업로드 후 public URL 반환"""
-    await asyncio.to_thread(_upload_sync, key, data, content_type)
+    await asyncio.to_thread(_upload_sync, key, path, content_type)
     return f"{settings.r2_public_url.rstrip('/')}/{key}"
 
 
