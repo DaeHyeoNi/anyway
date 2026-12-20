@@ -104,7 +104,15 @@ async def upload_photo(
             )
         else:
             background_tasks.add_task(process_photo_pipeline, photo.id, image)
-            results.append({"name": name, "id": photo.id, "status": 201})
+            results.append(
+                {
+                    "name": name,
+                    "id": photo.id,
+                    "status": 201,
+                    "has_gps": photo.latitude is not None
+                    and photo.longitude is not None,
+                }
+            )
 
     errors = [f"{item['name']}: {item['error']}" for item in results if "error" in item]
     count = len(results) - len(errors)

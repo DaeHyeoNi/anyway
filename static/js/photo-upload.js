@@ -10,6 +10,8 @@ const submit = form.querySelector('[type=submit]');
 const status = document.getElementById('upload-status');
 const info = document.getElementById('metadata-status');
 const readButton = document.getElementById('read-metadata');
+const fileButton = document.getElementById('file-picker');
+const originals = document.getElementById('originals');
 const login = document.getElementById('login-again');
 const limit = Number(form.dataset.maxBytes);
 const edited = new Set();
@@ -69,10 +71,10 @@ async function readMetadata(file, full = false) {
             if (data[key] && !edited.has(key)) field(key).value = data[key];
         }
         if (data.has_gps) {
-            info.textContent = data.location ? '촬영 정보와 위치를 읽었습니다.' : 'GPS가 있습니다. 장소 이름은 직접 입력할 수 있습니다.';
+            info.textContent = data.location ? 'GPS를 확인하고 촬영 장소를 채웠습니다.' : 'GPS가 있습니다. 장소 이름은 직접 입력할 수 있습니다.';
         } else {
             info.textContent = data.has_metadata
-                ? '촬영 정보는 있지만 GPS가 없습니다. 필요하면 지도 좌표를 입력해 주세요.'
+                ? '촬영 정보는 있지만 GPS가 없습니다. ‘파일에서 선택’으로 기기의 원본을 확인해 보세요.'
                 : '촬영 정보를 찾지 못했습니다. 원본을 다시 선택하거나 직접 입력해 주세요.';
             readButton.hidden = sample.size === file.size;
         }
@@ -145,7 +147,7 @@ function chooseFiles(fileList) {
     }
     // 같은 파일을 다시 선택해도 change 이벤트가 발생하도록 한다.
     field('files').value = '';
-    document.getElementById('originals').value = '';
+    originals.value = '';
     login.hidden = true;
     status.textContent = '';
     entries.forEach(entry => releaseThumbnail(entry.row));
@@ -197,7 +199,7 @@ async function upload(entry, fields) {
         edit.href = '/manage/photos/' + id + '/edit';
         edit.hidden = false;
         entry.row.querySelector('[data-remove]').hidden = true;
-        mark(entry, '저장 완료');
+        mark(entry, result.results[0].has_gps ? '저장 완료 · 좌표 있음' : '저장 완료 · GPS 없음');
     } catch (error) {
         entry.failed = true;
         const network = error instanceof TypeError || error.name === 'AbortError';
@@ -235,7 +237,25 @@ form.addEventListener('submit', async event => {
     }
 });
 
-for (const input of [field('files'), document.getElementById('originals')]) {
+// 이미지 형식으로 제한하지 않아 Android에서도 문서 선택기를 요청할 수 있다.
+let useFilePicker = typeof window.showOpenFilePicker === 'function';
+fileButton.addEventListener('click', async () => {
+    if (busy) return;
+    if (!useFilePicker) {
+        originals.click();
+        return;
+    }
+    try {
+        const handles = await window.showOpenFilePicker({ id: 'anyway-original', multiple: true });
+        const files = await Promise.all(handles.map(handle => handle.getFile()));
+        chooseFiles(files);
+    } catch (error) {
+        if (error.name === 'AbortError') return;
+        useFilePicker = false;
+        status.textContent = '파일 선택기를 열 수 없습니다. 한 번 더 누르면 기본 선택기가 열립니다.';
+    }
+});
+for (const input of [field('files'), originals]) {
     input.addEventListener('change', () => chooseFiles(input.files));
 }
 details.addEventListener('input', event => {
@@ -258,5 +278,5 @@ form.addEventListener('drop', event => {
     chooseFiles(event.dataTransfer.files);
 });
 field('files').required = false;
-document.getElementById('file-picker').hidden = false;
+fileButton.hidden = false;
 updateButton();

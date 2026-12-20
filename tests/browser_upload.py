@@ -193,3 +193,44 @@ async def test_cancel_empty_selection_and_select_same_file_again(page):
     await page.locator("#photos").set_input_files(jpeg())
     await expect(page.locator("[name=camera]")).to_have_value("Test Phone")
     await expect(page.locator("[type=submit]")).to_be_enabled()
+
+
+async def test_document_picker_and_cancel_retaining_selection(page):
+    await page.add_init_script("""
+        window.showOpenFilePicker = async options => {
+            window.pickerOptions = options;
+            if (window.cancelSelection) throw new DOMException('cancel', 'AbortError');
+            return [{getFile: () => new File(['data'], 'local.heic', {type: 'image/heic'})}];
+        };
+    """)
+    await page.route(
+        "**/photos/exif",
+        lambda route: route.fulfill(
+            json={
+                "camera": "Device",
+                "has_metadata": True,
+                "has_gps": True,
+                "location": "",
+            }
+        ),
+    )
+    await page.reload()
+    await page.locator("#file-picker").click()
+    await expect(page.locator("#queue")).to_contain_text("local.heic")
+    await expect(page.locator("#metadata-status")).to_contain_text("GPS가 있습니다")
+    assert "types" not in await page.evaluate("window.pickerOptions")
+    await page.evaluate("window.cancelSelection = true")
+    await page.locator("#file-picker").click()
+    await expect(page.locator("#queue")).to_contain_text("local.heic")
+
+
+async def test_document_picker_falls_back_to_unfiltered_input(page):
+    await page.add_init_script("window.showOpenFilePicker = undefined")
+    await page.reload()
+    async with page.expect_file_chooser() as chooser:
+        await page.locator("#file-picker").click()
+    picker = await chooser.value
+    assert await picker.element.get_attribute("accept") is None
+    await picker.set_files(jpeg("fallback.jpg"))
+    await expect(page.locator("#queue")).to_contain_text("fallback.jpg")
+    await expect(page.locator("#metadata-status")).to_contain_text("GPS가 없습니다")
