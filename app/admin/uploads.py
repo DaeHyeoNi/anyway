@@ -14,7 +14,6 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import JSONResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -25,10 +24,10 @@ from app.photos.geocoding import reverse_geocode
 from app.photos.images import preview_metadata
 from app.photos.uploads import create_photo_from_upload, process_photo_pipeline
 from app.photos.validation import InvalidPhoto
+from app.views import templates
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/photos", dependencies=[Depends(RequireAdmin())])
-templates = Jinja2Templates(directory="app/templates")
 
 
 def _page(request: Request, count: int = 0, errors: list[str] | None = None):

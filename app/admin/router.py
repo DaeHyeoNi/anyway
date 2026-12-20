@@ -3,7 +3,6 @@ import logging
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin.uploads import router as upload_router
@@ -18,12 +17,12 @@ from app.photos.service import (
 )
 from app.photos.tagging import tags_for_photo
 from app.photos.validation import InvalidPhoto
+from app.views import templates
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/manage", tags=["admin"])
 router.include_router(upload_router)
-templates = Jinja2Templates(directory="app/templates")
 require_admin = RequireAdmin()
 
 

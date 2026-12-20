@@ -1,9 +1,8 @@
 from fastapi import APIRouter, Request
-from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
+
+from app.views import templates
 
 router = APIRouter(prefix="/tools", tags=["tools"])
-templates = Jinja2Templates(directory="app/templates")
 
 TOOLS = [
     {

@@ -1,13 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.photos.models import Photo
 from app.photos.service import get_all_countries, get_photo, get_photos_with_gps, get_published_photos
+from app.views import templates
 
 router = APIRouter(prefix="/photos", tags=["photos"])
-templates = Jinja2Templates(directory="app/templates")
 
 
 @router.get("/")
