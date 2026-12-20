@@ -7,7 +7,7 @@ from app.config import settings
 from app.photos.geocoding import forward_geocode
 from app.photos.images import thumbnail_name
 from app.photos.models import Photo
-from app.photos.validation import coordinates, iso_speed, with_date
+from app.photos.validation import InvalidPhoto, coordinates, iso_speed, with_date
 from app.storage import delete_file, is_r2_enabled
 
 
@@ -108,23 +108,37 @@ async def update_photo(photo_id: int, data: dict, db: AsyncSession) -> Photo | N
     return photo
 
 
-async def delete_photo(photo_id: int, db: AsyncSession) -> bool:
+async def delete_photo(
+    photo_id: int, db: AsyncSession, expected_filename: str | None = None
+) -> bool:
     photo = await get_photo(photo_id, db)
     if not photo:
         return False
+    if expected_filename is not None and photo.filename != expected_filename:
+        raise InvalidPhoto(
+            "사진 목록이 변경됐습니다. 삭제 대상을 다시 확인해 주세요.", 409
+        )
+    if Path(photo.filename).name != photo.filename or photo.filename in ("", ".", ".."):
+        raise InvalidPhoto("사진 파일 이름을 확인해 주세요.", 409)
     thumbnail = thumbnail_name(photo.filename, photo.thumb_url)
-    if not photo.storage_url.startswith("/storage/"):
-        if not is_r2_enabled():
-            raise RuntimeError("R2 연결 설정을 확인해 주세요.")
-        await delete_file(f"originals/{photo.filename}")
-        await delete_file(f"thumbnails/{thumbnail}")
+    original_key, thumb_key = f"originals/{photo.filename}", f"thumbnails/{thumbnail}"
+    local = photo.storage_url.startswith("/storage/")
+    if not local and not is_r2_enabled():
+        raise InvalidPhoto("R2 연결 설정이 없어 사진을 삭제할 수 없습니다.", 503)
+    base = "/storage" if local else settings.r2_public_url.rstrip("/")
+    if photo.storage_url != f"{base}/{original_key}" or (
+        photo.thumb_url and photo.thumb_url != f"{base}/{thumb_key}"
+    ):
+        raise InvalidPhoto("등록된 사진 경로와 현재 저장소 설정이 다릅니다.", 409)
+
+    # 썸네일 삭제 중 오류가 나면 원본과 DB 기록은 유지한다.
+    if local:
+        root = Path(settings.storage_path)
+        (root / thumb_key).unlink(missing_ok=True)
+        (root / original_key).unlink(missing_ok=True)
     else:
-        storage = Path(settings.storage_path)
-        for path in (
-            storage / "originals" / photo.filename,
-            storage / "thumbnails" / thumbnail,
-        ):
-            path.unlink(missing_ok=True)
+        await delete_file(thumb_key)
+        await delete_file(original_key)
     await db.delete(photo)
     await db.commit()
     return True

@@ -158,11 +158,27 @@ async def edit_photo(
 @router.post("/photos/{photo_id}/delete")
 async def delete_photo_route(
     photo_id: int,
+    request: Request,
+    filename: str | None = Form(None),
     _=Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    await delete_photo(photo_id, db)
-    return RedirectResponse("/manage/photos", status_code=302)
+    try:
+        await delete_photo(photo_id, db, expected_filename=filename)
+    except InvalidPhoto as exc:
+        error, status = str(exc), exc.status_code
+    except Exception as exc:
+        logger.warning("사진 삭제 실패 (id=%d, %s)", photo_id, type(exc).__name__)
+        await db.rollback()
+        error, status = "사진 삭제를 완료하지 못했습니다. 저장소를 확인해 주세요.", 503
+    else:
+        return RedirectResponse("/manage/photos", status_code=302)
+    return templates.TemplateResponse(
+        request,
+        "admin/photos.html",
+        {"photos": await get_all_photos_admin(db), "error": error},
+        status_code=status,
+    )
 
 
 @router.post("/photos/{photo_id}/regenerate-tags")

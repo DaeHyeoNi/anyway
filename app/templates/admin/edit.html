@@ -15,7 +15,7 @@
     <p class="text-sm text-red-500">{{ error }}</p>
     {% endif %}
 
-    <img src="{{ photo.thumb_url }}" alt="{{ photo.title or '' }}"
+    <img src="{{ photo.thumb_url or photo.display_url }}" alt="{{ photo.title or '' }}"
          class="w-full max-h-64 object-contain bg-neutral-50 rounded-lg">
 
     {% set values = submitted or photo %}
@@ -37,11 +37,11 @@
                 </div>
                 <div class="col-span-2 flex flex-col gap-1">
                     <label class="text-xs text-neutral-400">태그 <span class="normal-case">(쉼표로 구분)</span></label>
-                    <div class="flex gap-2">
+                    <div class="flex flex-col sm:flex-row gap-2">
                         <input type="text" name="ai_tags"
                                value="{{ submitted.ai_tags if submitted else (photo.ai_tags or []) | join(', ') }}"
                                placeholder="예: landscape, city, night"
-                               class="flex-1 border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
+                               class="min-w-0 sm:flex-1 border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
                         <button type="button"
                                 onclick="regenerateTags()"
                                 class="bg-neutral-100 hover:bg-neutral-200 text-neutral-600 text-xs px-3 py-2 rounded transition whitespace-nowrap flex items-center justify-center">
@@ -100,7 +100,7 @@
             <p class="text-xs text-neutral-400 uppercase tracking-wider">위치 정보</p>
             <div class="grid grid-cols-2 gap-3">
                 <div class="col-span-2 flex flex-col gap-1">
-                    <label class="text-xs text-neutral-400">위치 <span class="normal-case">(좌표를 비우고 위치를 바꾸면 새 지명으로 검색)</span></label>
+                    <label class="text-xs text-neutral-500 break-keep">위치 <span class="normal-case">(좌표를 비우고 위치를 바꾸면 새 지명으로 검색)</span></label>
                     <input type="text" name="location" value="{{ values.location or '' }}"
                            placeholder="예: Seoul, South Korea"
                            class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
@@ -138,7 +138,9 @@
     </form>
 
     {# 분리된 삭제 및 AI 태그 재생성 폼 배치 #}
-    <form id="delete-form" method="post" action="/manage/photos/{{ photo.id }}/delete" class="hidden"></form>
+    <form id="delete-form" method="post" action="/manage/photos/{{ photo.id }}/delete" class="hidden">
+        <input type="hidden" name="filename" value="{{ photo.filename }}">
+    </form>
     <form id="regenerate-tags-form" method="post" action="/manage/photos/{{ photo.id }}/regenerate-tags" class="hidden"></form>
 
     <script>

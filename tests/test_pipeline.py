@@ -108,7 +108,55 @@ async def test_migration_retries_png_with_correct_mime_and_keeps_source(
         )
         assert photo.thumb_url == f"https://media.example.org/thumbnails/{thumb.name}"
     assert (await admin.post(f"/manage/photos/{photo.id}/delete")).status_code == 302
-    assert r2.delete_object.call_args.kwargs["Key"] == f"thumbnails/{thumb.name}"
+    assert [call.kwargs["Key"] for call in r2.delete_object.call_args_list] == [
+        f"thumbnails/{thumb.name}",
+        f"originals/{original.name}",
+    ]
+
+
+@pytest.mark.parametrize(
+    "setting,value,status",
+    [("r2_secret_key", "", 503), ("r2_public_url", "https://another.example.org", 409)],
+)
+async def test_remote_delete_checks_config_before_deleting(
+    admin, database, r2, monkeypatch, setting, value, status
+):
+    photo = await post_photo(admin, database)
+    monkeypatch.setattr(settings, setting, value)
+    response = await admin.post(f"/manage/photos/{photo.id}/delete")
+    assert response.status_code == status
+    assert 'role="alert"' in response.text
+    r2.delete_object.assert_not_called()
+    async with database() as db:
+        assert await db.get(Photo, photo.id) is not None
+
+
+async def test_storage_failure_preserves_record_and_skips_original(admin, database, r2):
+    photo = await post_photo(admin, database)
+    r2.delete_object.side_effect = OSError("internal storage error")
+    response = await admin.post(f"/manage/photos/{photo.id}/delete")
+    assert response.status_code == 503
+    assert "internal storage error" not in response.text
+    assert r2.delete_object.call_count == 1
+    assert r2.delete_object.call_args.kwargs["Key"].startswith("thumbnails/")
+    async with database() as db:
+        assert await db.get(Photo, photo.id) is not None
+
+
+async def test_stale_form_cannot_delete_another_photo_with_reused_id(admin, database):
+    photo = await post_photo(admin, database)
+    for url in ("/manage/photos", f"/manage/photos/{photo.id}/edit"):
+        page = await admin.get(url)
+        assert f'name="filename" value="{photo.filename}"' in page.text
+    url = f"/manage/photos/{photo.id}/delete"
+    stale = await admin.post(url, data={"filename": "old.jpg"})
+    assert stale.status_code == 409
+    assert all(path.exists() for path in local_files(photo))
+    async with database() as db:
+        assert await db.get(Photo, photo.id) is not None
+    correct = await admin.post(url, data={"filename": photo.filename})
+    assert correct.status_code == 302
+    assert not any(path.exists() for path in local_files(photo))
 
 
 async def test_missing_r2_public_url_uses_local_storage(
