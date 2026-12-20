@@ -2,6 +2,7 @@
 
 import asyncio
 import socket
+import zipfile
 from io import BytesIO
 
 import piexif
@@ -50,10 +51,10 @@ async def site(database):
             await task
 
 
-@pytest.fixture
-async def page(site):
+@pytest.fixture(params=["chromium", "webkit"])
+async def page(site, request):
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True)
+        browser = await pw[request.param].launch(headless=True)
         context = await browser.new_context(
             base_url=site,
             viewport={"width": 375, "height": 812},
@@ -237,16 +238,60 @@ async def test_document_picker_falls_back_to_unfiltered_input(page):
 
 
 async def test_retry_after_server_saved_but_response_lost(page, database):
-    async def lose_response(route):
-        result = await route.fetch()
-        assert result.status == 201
-        await route.abort()
-
-    await page.route("**/photos/upload", lose_response, times=1)
+    # WebKit에서 route.fetch()로 파일 요청을 재구성하면 multipart 본문이 달라진다.
+    # 브라우저가 원래 요청을 그대로 전송한 뒤 응답만 한 번 버린다.
+    await page.evaluate("""() => {
+        const send = window.fetch;
+        window.fetch = async function(url, options) {
+            const response = await send.call(window, url, options);
+            if (url.endsWith('/photos/upload') && response.status === 201) {
+                window.fetch = send;
+                throw new TypeError('connection lost');
+            }
+            return response;
+        };
+    }""")
     await page.locator("#photos").set_input_files(jpeg())
     await page.locator("[type=submit]").click()
     await expect(page.locator("#queue")).to_contain_text("응답을 받지 못했습니다")
     await page.get_by_role("button", name="1장 다시 시도").click()
     await expect(page.locator("#upload-status")).to_contain_text("1장 중 1장")
+    async with database() as db:
+        assert len(list(await db.scalars(select(Photo)))) == 1
+
+
+async def test_zip_from_file_input_preserves_original(page, database):
+    image = jpeg()
+    archive = BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as package:
+        package.writestr("휴대폰/사진.jpg", image["buffer"])
+    await page.locator("#originals").set_input_files(
+        {
+            "name": "원본.zip",
+            "mimeType": "application/zip",
+            "buffer": archive.getvalue(),
+        }
+    )
+    await expect(page.locator("[name=camera]")).to_have_value("Test Phone")
+    await page.locator("[type=submit]").click()
+    await expect(page.locator("#queue")).to_contain_text("저장 완료")
+    async with database() as db:
+        saved = (await db.scalars(select(Photo))).one()
+    response = await page.request.get(saved.storage_url)
+    assert await response.body() == image["buffer"]
+
+
+async def test_empty_file_never_sent_and_double_submit_ignored(page, database):
+    await page.locator("#photos").set_input_files(
+        [
+            {"name": "empty.jpg", "mimeType": "image/jpeg", "buffer": b""},
+            jpeg("one.jpg"),
+        ]
+    )
+    await expect(page.locator("#queue")).to_contain_text("빈 파일")
+    await page.locator("#photo-upload").evaluate(
+        "(form) => {form.requestSubmit(); form.requestSubmit()}"
+    )
+    await expect(page.locator("#upload-status")).to_contain_text("2장 중 1장")
     async with database() as db:
         assert len(list(await db.scalars(select(Photo)))) == 1
