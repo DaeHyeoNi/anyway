@@ -1,0 +1,195 @@
+"""실제 multipart와 브라우저 상태 전환 검사. 실행 명령은 README 참조."""
+
+import asyncio
+import socket
+from io import BytesIO
+
+import piexif
+import pytest
+import uvicorn
+from PIL import Image
+from playwright.async_api import async_playwright, expect
+from sqlalchemy import select
+
+from app.main import app
+from app.photos.models import Photo
+
+
+def jpeg(name="phone.jpg", model="Test Phone", *, noisy=False):
+    image = (
+        Image.effect_noise((1200, 1600), 100)
+        if noisy
+        else Image.new("RGB", (80, 60), "teal")
+    )
+    data = BytesIO()
+    exif = piexif.dump(
+        {
+            "0th": {piexif.ImageIFD.Model: model.encode()},
+            "Exif": {piexif.ExifIFD.DateTimeOriginal: b"2026:01:02 13:14:15"},
+        }
+    )
+    image.save(data, "JPEG", exif=exif)
+    return {"name": name, "mimeType": "image/jpeg", "buffer": data.getvalue()}
+
+
+@pytest.fixture
+async def site(database):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        server = uvicorn.Server(uvicorn.Config(app, log_level="error", ws="none"))
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            async with asyncio.timeout(10):
+                while not server.started:
+                    if task.done():
+                        await task
+                    await asyncio.sleep(0.02)
+            yield f"http://127.0.0.1:{sock.getsockname()[1]}"
+        finally:
+            server.should_exit = True
+            await task
+
+
+@pytest.fixture
+async def page(site):
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=True)
+        context = await browser.new_context(
+            base_url=site,
+            viewport={"width": 375, "height": 812},
+            has_touch=True,
+            is_mobile=True,
+        )
+        page = await context.new_page()
+        page.set_default_timeout(5000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        async def local_only(route):
+            if route.request.url.startswith(site + "/"):
+                await route.continue_()
+            else:
+                await route.abort()
+
+        await page.route("**/*", local_only)
+        response = await context.request.post(
+            "/manage/login", form={"admin_id": "testadmin", "password": "testpass"}
+        )
+        assert response.ok
+        await page.goto("/manage/photos/upload")
+        await expect(page.locator("#file-picker")).to_be_visible()
+        try:
+            yield page
+            assert not errors
+        finally:
+            await browser.close()
+
+
+async def test_preview_preserves_manual_edits_and_ignores_late_responses(page):
+    waiting = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_preview(route):
+        waiting.set()
+        await release.wait()
+        await route.fulfill(
+            json={"camera": "Old", "has_metadata": True, "taken_at": "2000-01-01"}
+        )
+
+    await page.route("**/photos/exif", slow_preview, times=1)
+    await page.locator("#photos").set_input_files(jpeg("first.jpg"))
+    await asyncio.wait_for(waiting.wait(), 5)
+    await page.locator("#originals").set_input_files(jpeg("second.jpg", "New"))
+    camera = page.locator("[name=camera]")
+    await expect(camera).to_have_value("New")
+    release.set()
+    await expect(page.locator("[name=taken_at]")).to_have_value("2026-01-02")
+
+    waiting.clear()
+    release.clear()
+    await page.route("**/photos/exif", slow_preview, times=1)
+    await page.locator("#photos").set_input_files(jpeg("first.jpg"))
+    await asyncio.wait_for(waiting.wait(), 5)
+    await camera.fill("Manual")
+    release.set()
+    await expect(page.locator("#metadata-status")).to_contain_text("GPS")
+    await expect(camera).to_have_value("Manual")
+    await page.locator("#photos").set_input_files([jpeg(), jpeg()])
+    await expect(camera).to_have_value("")
+    await expect(page.locator("[name=taken_at]")).to_have_value("")
+
+
+async def test_mixed_batch_retries_only_failed_files(page, database):
+    uploads = 0
+
+    async def fail_once(route):
+        nonlocal uploads
+        uploads += 1
+        if uploads == 2:
+            await route.fulfill(status=413, body="Request Entity Too Large")
+        else:
+            await route.continue_()
+
+    await page.route("**/photos/upload", fail_once)
+    files = [jpeg("같은 이름.jpg", "One"), jpeg("같은 이름.jpg", "Two")]
+    await page.locator("#photos").set_input_files(files)
+    await page.locator("[name=title]").fill("One title")
+    await page.locator("[type=submit]").click()
+    await expect(page.locator("#upload-status")).to_contain_text("2장 중 1장")
+    await expect(page.locator("#queue")).to_contain_text("용량")
+    await page.get_by_role("button", name="1장 다시 시도").click()
+    await expect(page.locator("#upload-status")).to_contain_text("2장 중 2장")
+    await expect(page.locator("[type=submit]")).to_be_disabled()
+    assert uploads == 3
+    async with database() as db:
+        photos = list(await db.scalars(select(Photo).order_by(Photo.id)))
+        assert [photo.camera for photo in photos] == ["One", "Two"]
+        assert [photo.title for photo in photos] == ["One title"] * 2
+
+
+async def test_mobile_preview_does_not_reencode_original(page, database, monkeypatch):
+    from app.admin import uploads
+
+    sizes = []
+    preview_metadata = uploads.preview_metadata
+
+    def measure(stream):
+        sizes.append(stream.seek(0, 2))
+        return preview_metadata(stream)
+
+    monkeypatch.setattr(uploads, "preview_metadata", measure)
+    photo = jpeg(noisy=True)
+    assert len(photo["buffer"]) > 1024 * 1024
+    await page.locator("#originals").set_input_files(photo)
+    await expect(page.locator("[name=camera]")).to_have_value("Test Phone")
+    assert sizes == [256 * 1024]
+    await page.locator("[type=submit]").click()
+    await expect(page.locator("#upload-status")).to_contain_text("1장 중 1장")
+    async with database() as db:
+        saved = (await db.scalars(select(Photo))).one()
+        response = await page.request.get(saved.storage_url)
+        assert await response.body() == photo["buffer"]
+        assert saved.taken_at.hour == 13
+
+
+async def test_session_expiry_does_not_discard_selection(page):
+    await page.locator("#photos").set_input_files([jpeg("01.jpg"), jpeg("02.jpg")])
+    await page.context.clear_cookies()
+    await page.locator("[type=submit]").click()
+    await expect(page.locator("#login-again")).to_be_visible()
+    await expect(page.locator("#queue li")).to_have_count(2)
+    await expect(page.locator("[type=submit]")).to_be_enabled()
+    assert page.url.endswith("/manage/photos/upload")
+
+
+async def test_cancel_empty_selection_and_select_same_file_again(page):
+    await page.locator("#photos").set_input_files(jpeg())
+    await expect(page.locator("#queue li")).to_have_count(1)
+    await page.locator("#photos").set_input_files([])
+    await expect(page.locator("#queue li")).to_have_count(1)
+    await page.locator("[data-remove]").click()
+    await expect(page.locator("#queue li")).to_have_count(0)
+    await expect(page.locator("[type=submit]")).to_be_disabled()
+    await page.locator("#photos").set_input_files(jpeg())
+    await expect(page.locator("[name=camera]")).to_have_value("Test Phone")
+    await expect(page.locator("[type=submit]")).to_be_enabled()
