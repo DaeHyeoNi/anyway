@@ -9,7 +9,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 
 async def main(image_path: str):
-    from app.ai.analyzer import extract_exif, reverse_geocode
+    from app.photos.geocoding import reverse_geocode
+    from app.photos.metadata import extract_exif
 
     path = Path(image_path)
     print(f"파일: {path}")

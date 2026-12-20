@@ -15,6 +15,8 @@ from app.photos.router import router as photos_router
 from app.tools.router import router as tools_router
 
 logging.basicConfig(level=logging.INFO)
+# HTTP 요청 URL에는 사진 좌표와 검색한 지명이 포함될 수 있다.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 app = FastAPI(title=settings.app_name, debug=settings.debug)
 

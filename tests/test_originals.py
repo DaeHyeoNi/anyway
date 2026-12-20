@@ -72,6 +72,18 @@ async def test_gps_and_image_bytes_survive_archive(
     assert not list(Path(settings.storage_path).rglob("*.zip"))
 
 
+async def test_geocoding_timeout_does_not_hide_gps(admin, monkeypatch):
+    monkeypatch.setattr(
+        "app.admin.uploads.reverse_geocode", AsyncMock(side_effect=TimeoutError)
+    )
+    response = await admin.post(
+        "/manage/photos/exif", files={"file": ("raw.jpg", photo_bytes())}
+    )
+    assert response.status_code == 200
+    assert response.json()["has_gps"]
+    assert not response.json()["location"]
+
+
 async def test_missing_reference_is_reported_even_when_other_exif_is_available(
     admin, monkeypatch
 ):

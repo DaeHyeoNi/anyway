@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.ai.analyzer import forward_geocode
+from app.photos.geocoding import forward_geocode
 from app.config import settings
 from app.photos.models import Photo
 
@@ -38,12 +38,11 @@ async def main():
             if coords:
                 photo.latitude, photo.longitude = coords
                 db.add(photo)
-                print(f"  [OK] {photo.location!r} → {coords}")
+                print(f"  [OK] 사진 {photo.id}")
                 ok += 1
             else:
-                print(f"  [FAIL] {photo.location!r}")
+                print(f"  [FAIL] 사진 {photo.id}")
                 fail += 1
-            await asyncio.sleep(1)  # Nominatim rate limit
 
         await db.commit()
 

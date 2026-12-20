@@ -3,8 +3,8 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.analyzer import forward_geocode
 from app.config import settings
+from app.photos.geocoding import forward_geocode
 from app.photos.images import thumbnail_name
 from app.photos.models import Photo
 from app.photos.validation import coordinates, iso_speed, with_date

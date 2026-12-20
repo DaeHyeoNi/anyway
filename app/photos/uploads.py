@@ -9,9 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.ai.analyzer import extract_color_palette, reverse_geocode
+from app.ai.analyzer import extract_color_palette
 from app.ai.tagger import generate_tags
 from app.database import AsyncSessionLocal
+from app.photos.geocoding import reverse_geocode
 from app.photos.images import FORMATS, PreparedImage, prepare_image, upload_stem
 from app.photos.models import Photo
 from app.photos.transfer import transfer_to_r2

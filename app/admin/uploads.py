@@ -1,5 +1,6 @@
 """관리자 사진 선택·업로드 요청 처리."""
 
+import asyncio
 import logging
 from uuid import UUID
 
@@ -17,10 +18,10 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.ai.analyzer import reverse_geocode
 from app.auth.deps import RequireAdmin
 from app.config import settings
 from app.database import get_db
+from app.photos.geocoding import reverse_geocode
 from app.photos.images import preview_metadata
 from app.photos.uploads import create_photo_from_upload, process_photo_pipeline
 from app.photos.validation import InvalidPhoto
@@ -57,7 +58,12 @@ async def read_exif(file: UploadFile):
     has_gps = "latitude" in exif and "longitude" in exif
     location = None
     if has_gps:
-        location = await reverse_geocode(exif["latitude"], exif["longitude"])
+        try:
+            async with asyncio.timeout(3):
+                location = await reverse_geocode(exif["latitude"], exif["longitude"])
+        except TimeoutError:
+            # 지명 확인은 저장 후에도 할 수 있다. GPS 유무는 먼저 반환한다.
+            pass
     return {
         "camera": exif.get("camera", ""),
         "taken_at": exif["taken_at"].date().isoformat() if exif.get("taken_at") else "",
