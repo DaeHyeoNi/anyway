@@ -1,9 +1,6 @@
 """photos/service.py 핵심 로직 테스트"""
-import logging
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
 from PIL import Image
 
 from app.photos.service import _make_thumbnail
@@ -37,46 +34,6 @@ def test_make_thumbnail_respects_size_limit(tmp_path):
     with Image.open(thumb) as t:
         assert t.width <= 800
         assert t.height <= 800
-
-
-# ── tag_and_cleanup ──────────────────────────────────────────────────────────
-
-async def test_tag_and_cleanup_logs_error_on_failure(tmp_path, caplog):
-    """AI 태깅 실패 시 에러 로깅, 예외 전파 안 함"""
-    orig = tmp_path / "originals" / "test.jpg"
-    orig.parent.mkdir(parents=True)
-    orig.write_bytes(b"fake-image-data")
-
-    with patch("app.photos.service.generate_tags", side_effect=Exception("Gemini down")):
-        with patch("app.photos.service.is_r2_enabled", return_value=False):
-            with caplog.at_level(logging.ERROR, logger="app.photos.service"):
-                from app.photos.service import tag_and_cleanup
-
-                await tag_and_cleanup(photo_id=999, orig_path=orig)
-
-    assert "AI 태깅 실패" in caplog.text
-    assert "999" in caplog.text
-
-
-async def test_tag_and_cleanup_cleans_local_files_on_failure(tmp_path):
-    """AI 태깅 실패해도 R2 사용 시 로컬 파일 삭제"""
-    orig = tmp_path / "originals" / "test.jpg"
-    thumb = tmp_path / "thumbnails" / "test.jpg"
-    orig.parent.mkdir(parents=True)
-    thumb.parent.mkdir(parents=True)
-    orig.write_bytes(b"fake")
-    thumb.write_bytes(b"fake")
-
-    with patch("app.photos.service.generate_tags", side_effect=Exception("fail")):
-        with patch("app.photos.service.is_r2_enabled", return_value=True):
-            with patch("app.photos.service.settings") as mock_settings:
-                mock_settings.storage_path = str(tmp_path)
-                from app.photos.service import tag_and_cleanup
-
-                await tag_and_cleanup(photo_id=1, orig_path=orig)
-
-    assert not orig.exists()
-    assert not thumb.exists()
 
 
 # ── get_published_photos (country 필터) ──────────────────────────────────────

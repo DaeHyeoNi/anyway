@@ -1,0 +1,128 @@
+"""사진 저장 후 외부 서비스 실패가 로컬 파일에 미치는 영향을 검증한다."""
+
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from PIL import Image
+from sqlalchemy import select
+
+from app.config import settings
+from app.photos.models import Photo
+from app.photos.transfer import transfer_to_r2
+
+
+@pytest.fixture
+def r2(monkeypatch):
+    for name in ("endpoint", "access_key", "secret_key", "bucket"):
+        monkeypatch.setattr(settings, f"r2_{name}", "test-only")
+    monkeypatch.setattr(settings, "r2_public_url", "https://media.example.org")
+    client = MagicMock()
+    monkeypatch.setattr("app.storage._get_client", lambda: client)
+    return client
+
+
+def jpeg():
+    stream = BytesIO()
+    Image.new("RGB", (40, 20), "teal").save(stream, format="JPEG")
+    return stream.getvalue()
+
+
+async def post_photo(admin, database):
+    response = await admin.post(
+        "/manage/photos/upload", files={"files": ("test.jpg", jpeg(), "image/jpeg")}
+    )
+    assert response.status_code == 200
+    async with database() as db:
+        return (await db.scalars(select(Photo))).one()
+
+
+def local_files(photo):
+    root = Path(settings.storage_path)
+    return root / "originals" / photo.filename, root / "thumbnails" / photo.filename
+
+
+@pytest.mark.parametrize("failed_upload", [1, 2])
+async def test_r2_failure_keeps_files_and_local_urls(
+    admin, database, r2, failed_upload
+):
+    r2.put_object.side_effect = [None] * (failed_upload - 1) + [OSError("offline")]
+    photo = await post_photo(admin, database)
+
+    assert r2.put_object.call_count == failed_upload
+    assert photo.storage_url == f"/storage/originals/{photo.filename}"
+    assert photo.thumb_url == f"/storage/thumbnails/{photo.filename}"
+    original, thumb = local_files(photo)
+    assert original.exists() and thumb.exists()
+    assert original.read_bytes() == jpeg()
+    assert (await admin.get(photo.storage_url)).content == jpeg()
+    assert (await admin.get(photo.thumb_url)).content == thumb.read_bytes()
+    assert r2.delete_object.call_count == failed_upload - 1
+    response = await admin.post(f"/manage/photos/{photo.id}/delete")
+    assert response.status_code == 302
+    assert not original.exists() and not thumb.exists()
+
+
+async def test_successful_transfer_switches_both_urls_and_cleans_files(
+    admin, database, r2
+):
+    photo = await post_photo(admin, database)
+    assert r2.put_object.call_count == 2
+    assert photo.storage_url == f"https://media.example.org/originals/{photo.filename}"
+    assert photo.thumb_url == f"https://media.example.org/thumbnails/{photo.filename}"
+    assert not any(path.exists() for path in local_files(photo))
+
+
+async def test_missing_r2_public_url_uses_local_storage(
+    admin, database, r2, monkeypatch
+):
+    monkeypatch.setattr(settings, "r2_public_url", "")
+    photo = await post_photo(admin, database)
+    r2.put_object.assert_not_called()
+    assert all(path.exists() for path in local_files(photo))
+
+
+async def test_db_failure_after_transfer_keeps_originals(
+    admin, database, r2, monkeypatch
+):
+    def no_commit():
+        session = database()
+        session.commit = AsyncMock(side_effect=OSError("disk full"))
+        return session
+
+    monkeypatch.setattr("app.photos.transfer.AsyncSessionLocal", no_commit)
+    photo = await post_photo(admin, database)
+    assert r2.put_object.call_count == 2
+    assert r2.delete_object.call_count == 2
+    assert photo.storage_url.startswith("/storage/")
+    assert photo.thumb_url.startswith("/storage/")
+    assert all(path.exists() for path in local_files(photo))
+
+
+async def test_background_task_does_not_modify_reused_id(database, tmp_path, r2):
+    replacement = Photo(filename="new.jpg", storage_url="/storage/originals/new.jpg")
+    async with database() as db:
+        db.add(replacement)
+        await db.commit()
+    old = tmp_path / "old.jpg"
+    old.write_bytes(jpeg())
+    assert not await transfer_to_r2(replacement.id, old, old, "image/jpeg")
+    async with database() as db:
+        photo = await db.get(Photo, replacement.id)
+        assert photo.storage_url == replacement.storage_url
+    assert r2.delete_object.call_count == 2
+
+
+async def test_tagging_error_does_not_block_transfer(
+    admin, database, r2, monkeypatch, caplog
+):
+    monkeypatch.setattr(
+        "app.photos.service.generate_tags",
+        AsyncMock(side_effect=RuntimeError("offline")),
+    )
+    photo = await post_photo(admin, database)
+    assert "AI 태깅 실패" in caplog.text
+    assert photo.storage_url.startswith("https://media.example.org/")
+    assert photo.ai_tags is None
+    assert not any(path.exists() for path in local_files(photo))

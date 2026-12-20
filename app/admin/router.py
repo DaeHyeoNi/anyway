@@ -130,7 +130,7 @@ async def upload_photo(
                 db=db,
                 meta_override=meta_override,
             )
-            background_tasks.add_task(process_photo_pipeline, photo.id, orig_path, content, file.content_type)
+            background_tasks.add_task(process_photo_pipeline, photo.id, orig_path, file.content_type)
             count += 1
         except Exception as e:
             errors.append(f"{file.filename}: {e}")
