@@ -1,8 +1,8 @@
 {% for photo in photos %}
-<div class="aspect-square overflow-hidden group relative cursor-pointer"
-     @click="openModal({{ photo.id }})">
-    <img src="{{ photo.thumb_url }}"
-         alt="{{ photo.title or '' }}"
+<a href="/photos/{{ photo.id }}" class="aspect-square overflow-hidden group relative"
+   @click="openModal($event)">
+    <img src="{{ photo.thumb_url or photo.display_url }}"
+         alt="{{ photo.title or photo.location or '사진 상세 보기' }}"
          loading="lazy"
          class="w-full h-full object-cover group-hover:scale-105 transition duration-300">
     {% if photo.title or photo.location %}
@@ -20,7 +20,7 @@
         </div>
     </div>
     {% endif %}
-</div>
+</a>
 {% else %}
 <p class="col-span-3 text-neutral-400 text-sm py-12 text-center">사진이 없습니다.</p>
 {% endfor %}

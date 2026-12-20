@@ -1,4 +1,5 @@
 from datetime import datetime
+from html import escape
 from urllib.parse import urlencode
 
 import pytest
@@ -26,6 +27,26 @@ async def test_modal_date_is_portable(client, database, photo):
     response = await client.get(f"/photos/{photo.id}/data")
     assert response.status_code == 200
     assert response.json()["taken_at"] == "2024. 3. 9."
+
+
+async def test_map_and_grid_render_text_and_have_direct_links(client, database, photo):
+    photo.title = 'Night "lights"\n& <rain>'
+    photo.location = "A & B <park>"
+    photo.latitude, photo.longitude = 0, 20
+    photo.thumb_url = None
+    async with database() as db:
+        db.add(photo)
+        await db.commit()
+
+    for url in ("/photos/", "/photos/map"):
+        page = (await client.get(url)).text
+        assert f'href="/photos/{photo.id}"' in page
+        assert f'src="{photo.storage_url}"' in page
+        assert escape(photo.location) in page
+        assert "<rain>" not in page
+    assert 'data-lat="0.0"' in page
+    assert 'data-lng="20.0"' in page
+    assert "Night" not in page.split("<script>")[-1]
 
 
 async def test_unpublished_photo_only_visible_in_admin(admin, database, photo):

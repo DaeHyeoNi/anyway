@@ -10,6 +10,17 @@
 
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <div id="map" class="w-full rounded overflow-hidden" style="height: 70vh;"></div>
+    {% for photo in photos %}
+    <template class="photo-marker" data-lat="{{ photo.latitude }}" data-lng="{{ photo.longitude }}">
+        <a href="/photos/{{ photo.id }}">
+            <img src="{{ photo.thumb_url or photo.display_url }}" alt="{{ photo.title or '사진 상세 보기' }}"
+                 style="width:120px;height:80px;object-fit:cover;border-radius:4px;">
+            {% if photo.location %}
+            <p style="margin:4px 0 0;font-size:11px;color:#666">{{ photo.location }}</p>
+            {% endif %}
+        </a>
+    </template>
+    {% endfor %}
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script>
         const map = L.map('map');
@@ -17,30 +28,13 @@
             attribution: '© OpenStreetMap'
         }).addTo(map);
 
-        const photos = [
-            {% for photo in photos %}
-            {
-                lat: {{ photo.latitude }},
-                lng: {{ photo.longitude }},
-                id: {{ photo.id }},
-                thumb: "{{ photo.thumb_url }}",
-                title: "{{ photo.title or '' }}",
-                location: "{{ photo.location or '' }}"
-            }{% if not loop.last %},{% endif %}
-            {% endfor %}
-        ];
-
         const bounds = [];
-        photos.forEach(p => {
-            const marker = L.marker([p.lat, p.lng]).addTo(map);
-            marker.bindPopup(`
-                <a href="/photos/${p.id}">
-                    <img src="${p.thumb}" style="width:120px;height:80px;object-fit:cover;border-radius:4px;">
-                    ${p.location ? `<p style="margin:4px 0 0;font-size:11px;color:#666">${p.location}</p>` : ''}
-                </a>
-            `);
-            bounds.push([p.lat, p.lng]);
-        });
+        for (const item of document.querySelectorAll('template.photo-marker')) {
+            const position = [Number(item.dataset.lat), Number(item.dataset.lng)];
+            const marker = L.marker(position).addTo(map);
+            marker.bindPopup(item.content.firstElementChild);
+            bounds.push(position);
+        }
 
         if (bounds.length > 0) {
             map.fitBounds(bounds, { padding: [40, 40] });
