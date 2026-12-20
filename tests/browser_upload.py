@@ -4,6 +4,7 @@ import asyncio
 import socket
 import zipfile
 from io import BytesIO
+from unittest.mock import AsyncMock
 
 import piexif
 import pytest
@@ -16,20 +17,25 @@ from app.main import app
 from app.photos.models import Photo
 
 
-def jpeg(name="phone.jpg", model="Test Phone", *, noisy=False):
+def jpeg(name="phone.jpg", model="Test Phone", *, noisy=False, gps=False):
     image = (
         Image.effect_noise((1200, 1600), 100)
         if noisy
         else Image.new("RGB", (80, 60), "teal")
     )
     data = BytesIO()
-    exif = piexif.dump(
-        {
-            "0th": {piexif.ImageIFD.Model: model.encode()},
-            "Exif": {piexif.ExifIFD.DateTimeOriginal: b"2026:01:02 13:14:15"},
+    tags = {
+        "0th": {piexif.ImageIFD.Model: model.encode()},
+        "Exif": {piexif.ExifIFD.DateTimeOriginal: b"2026:01:02 13:14:15"},
+    }
+    if gps:
+        tags["GPS"] = {
+            piexif.GPSIFD.GPSLatitudeRef: b"N",
+            piexif.GPSIFD.GPSLatitude: ((0, 1), (0, 1), (0, 1)),
+            piexif.GPSIFD.GPSLongitudeRef: b"E",
+            piexif.GPSIFD.GPSLongitude: ((20, 1), (0, 1), (0, 1)),
         }
-    )
-    image.save(data, "JPEG", exif=exif)
+    image.save(data, "JPEG", exif=piexif.dump(tags))
     return {"name": name, "mimeType": "image/jpeg", "buffer": data.getvalue()}
 
 
@@ -67,7 +73,7 @@ async def page(site, request):
         page.on("pageerror", lambda error: errors.append(str(error)))
 
         async def local_only(route):
-            if route.request.url.startswith(site + "/"):
+            if route.request.url.startswith((site + "/", "blob:" + site + "/")):
                 await route.continue_()
             else:
                 await route.abort()
@@ -260,8 +266,16 @@ async def test_retry_after_server_saved_but_response_lost(page, database):
         assert len(list(await db.scalars(select(Photo)))) == 1
 
 
-async def test_zip_from_file_input_preserves_original(page, database):
-    image = jpeg()
+async def test_zip_from_file_input_preserves_original(page, database, monkeypatch):
+    monkeypatch.setattr(
+        "app.admin.uploads.reverse_geocode", AsyncMock(return_value="Island")
+    )
+    monkeypatch.setattr(
+        "app.photos.uploads.reverse_geocode", AsyncMock(return_value="Island")
+    )
+    await page.locator("#photos").set_input_files(jpeg())
+    await expect(page.locator("#metadata-status")).to_contain_text("GPS가 없습니다")
+    image = jpeg(gps=True)
     archive = BytesIO()
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as package:
         package.writestr("휴대폰/사진.jpg", image["buffer"])
@@ -272,13 +286,44 @@ async def test_zip_from_file_input_preserves_original(page, database):
             "buffer": archive.getvalue(),
         }
     )
-    await expect(page.locator("[name=camera]")).to_have_value("Test Phone")
+    await expect(page.locator("#metadata-status")).to_contain_text("GPS가 있습니다")
+    await expect(page.locator("[name=location]")).to_have_value("Island")
     await page.locator("[type=submit]").click()
-    await expect(page.locator("#queue")).to_contain_text("저장 완료")
+    await expect(page.locator("#queue")).to_contain_text("좌표 있음")
     async with database() as db:
         saved = (await db.scalars(select(Photo))).one()
+        assert (saved.latitude, saved.longitude) == (0, 20)
     response = await page.request.get(saved.storage_url)
     assert await response.body() == image["buffer"]
+
+
+async def test_manual_coordinates_clear_only_automatic_location(
+    page, database, monkeypatch
+):
+    monkeypatch.setattr(
+        "app.admin.uploads.reverse_geocode", AsyncMock(return_value="Old place")
+    )
+    monkeypatch.setattr(
+        "app.photos.uploads.reverse_geocode", AsyncMock(return_value="New place")
+    )
+    image = jpeg(gps=True)
+    image["mimeType"] = ""
+    await page.locator("#originals").set_input_files(image)
+    location = page.locator("[name=location]")
+    await expect(location).to_have_value("Old place")
+    await expect(page.locator("[data-preview]")).to_be_visible()
+    await page.locator("#coordinates summary").click()
+    await page.locator("[name=latitude]").fill("10")
+    await expect(location).to_have_value("")
+    await location.fill("Manual")
+    await page.locator("[name=longitude]").fill("0")
+    await expect(location).to_have_value("Manual")
+    await page.locator("[type=submit]").click()
+    await expect(page.locator("#queue")).to_contain_text("좌표 있음")
+    async with database() as db:
+        saved = (await db.scalars(select(Photo))).one()
+        assert saved.location == "Manual"
+        assert (saved.latitude, saved.longitude) == (10, 0)
 
 
 async def test_empty_file_never_sent_and_double_submit_ignored(page, database):

@@ -49,6 +49,10 @@ function stopPreview() {
     readButton.hidden = true;
 }
 
+function hasManualCoordinates() {
+    return !!(field('latitude').value || field('longitude').value);
+}
+
 async function readMetadata(file, full = false) {
     stopPreview();
     const isHeaderFormat = /^image\/(jpeg|png)$/i.test(file.type) || /\.(jpe?g|png)$/i.test(file.name);
@@ -67,11 +71,13 @@ async function readMetadata(file, full = false) {
     try {
         const data = await post('/manage/photos/exif', body, controller.signal);
         if (preview !== controller) return;
-        for (const key of ['camera', 'taken_at', 'location']) {
+        for (const key of ['camera', 'taken_at']) {
             if (data[key] && !edited.has(key)) field(key).value = data[key];
         }
+        const fillLocation = data.location && !edited.has('location') && !hasManualCoordinates();
+        if (fillLocation) field('location').value = data.location;
         if (data.has_gps) {
-            info.textContent = data.location ? 'GPS를 확인하고 촬영 장소를 채웠습니다.' : 'GPS가 있습니다. 장소 이름은 직접 입력할 수 있습니다.';
+            info.textContent = 'GPS가 있습니다. 직접 입력한 좌표와 장소를 우선합니다.';
         } else {
             info.textContent = data.has_metadata
                 ? '촬영 정보는 있지만 GPS가 없습니다. 원본 파일이나 ZIP을 선택하거나 지도 좌표를 입력해 주세요.'
@@ -157,7 +163,8 @@ function chooseFiles(fileList) {
         const invalid = !file.size || file.size > limit;
         const uploadId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
         const entry = { file, row, invalid, uploadId };
-        if (!invalid && /^image\/(jpeg|png|webp)$/i.test(file.type)) showThumbnail(row, file);
+        const canPreview = /^image\/(jpeg|png|webp)$/i.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name);
+        if (!invalid && canPreview) showThumbnail(row, file);
         row.querySelector('[data-name]').textContent = file.name;
         row.querySelector('[data-size]').textContent = file.size < 1000000
             ? Math.ceil(file.size / 1000) + ' KB' : (file.size / 1000000).toFixed(1) + ' MB';
@@ -262,6 +269,8 @@ for (const input of [field('files'), originals]) {
 }
 details.addEventListener('input', event => {
     edited.add(event.target.name);
+    // 다른 좌표를 입력하면 원래 GPS로 자동 조회한 지명은 보내지 않는다.
+    if (hasManualCoordinates() && !edited.has('location')) field('location').value = '';
     field('latitude').required = !!field('longitude').value;
     field('longitude').required = !!field('latitude').value;
 });
