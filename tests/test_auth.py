@@ -1,10 +1,25 @@
 """RequireAdmin 인증 의존성 테스트"""
+
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException, Request
 
 from app.auth.deps import RequireAdmin, get_current_admin
+from app.config import Settings
+
+
+@pytest.mark.parametrize(
+    "placeholder", ["", "change-me-in-production", "change-me-to-random-32-chars"]
+)
+def test_sample_settings_do_not_create_reusable_credentials(placeholder):
+    one = Settings(
+        _env_file=None, secret_key=placeholder, admin_password="your_password"
+    )
+    two = Settings(_env_file=None, secret_key=placeholder)
+    assert not one.admin_password
+    assert one.secret_key and one.secret_key != two.secret_key
+    assert Settings(_env_file=None, secret_key="configured").secret_key == "configured"
 
 
 async def test_require_admin_raises_when_unauthenticated():

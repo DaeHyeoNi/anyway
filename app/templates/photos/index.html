@@ -6,37 +6,12 @@
      x-data="photoGallery()"
      @keydown.escape.window="closeModal()">
 
-    {# 나라 필터 #}
-    {% if all_countries %}
-    <div class="flex flex-wrap gap-2">
-        <button
-            hx-get="/photos/"
-            hx-target="#grid"
-            hx-push-url="true"
-            class="text-xs px-3 py-1 rounded-full border transition
-                   {% if not active_country %}border-neutral-800 text-neutral-800{% else %}border-neutral-200 text-neutral-400 hover:border-neutral-400{% endif %}">
-            all
-        </button>
-        {% for c in all_countries %}
-        <button
-            hx-get="/photos/?country={{ c | urlencode }}"
-            hx-target="#grid"
-            hx-push-url="true"
-            class="text-xs px-3 py-1 rounded-full border transition
-                   {% if active_country == c %}border-neutral-800 text-neutral-800{% else %}border-neutral-200 text-neutral-400 hover:border-neutral-400{% endif %}">
-            {{ c }}
-        </button>
-        {% endfor %}
-    </div>
-    {% endif %}
-
-    {# 사진 그리드 #}
-    <div id="grid" class="grid grid-cols-2 md:grid-cols-3 gap-2">
-        {% include "photos/_grid.html" %}
+    <div id="results" class="flex flex-col gap-6">
+        {% include "photos/_results.html" %}
     </div>
 
     {# 모달 #}
-    <div x-show="open"
+    <div x-show="open" role="dialog" aria-modal="true" aria-label="사진 보기"
          x-transition:enter="transition ease-out duration-200"
          x-transition:enter-start="opacity-0"
          x-transition:enter-end="opacity-100"
@@ -58,9 +33,9 @@
 
             {# 이미지 #}
             <div class="relative flex-shrink-0">
-                <img :src="photo.storage_url" :alt="photo.title || ''"
+                <img :src="photo.display_url" :alt="photo.title || ''"
                      class="w-full max-h-[60vh] object-contain bg-neutral-100">
-                <button @click="closeModal()"
+                <button @click="closeModal()" x-ref="close" aria-label="사진 닫기"
                         class="absolute top-3 right-3 bg-black/40 hover:bg-black/60 text-white rounded-full w-8 h-8 flex items-center justify-center transition">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
                 </button>
@@ -88,6 +63,8 @@
                     </div>
                 </div>
 
+                <a :href="'/photos/' + photo.id" class="text-sm underline underline-offset-4 self-start">상세 보기</a>
+
                 {# 색상 팔레트 #}
                 <div class="flex gap-1" x-show="photo.color_palette && photo.color_palette.length > 0">
                     <template x-for="color in photo.color_palette" :key="color">
@@ -98,7 +75,9 @@
                 {# AI 태그 #}
                 <div class="flex flex-wrap gap-2" x-show="photo.ai_tags && photo.ai_tags.length > 0">
                     <template x-for="tag in photo.ai_tags" :key="tag">
-                        <span class="text-xs text-neutral-400 border border-neutral-200 px-2 py-1 rounded-full" x-text="tag"></span>
+                        <a :href="'/photos/?tag=' + encodeURIComponent(tag)"
+                           class="text-xs text-neutral-500 border border-neutral-200 px-2 py-1 rounded-full hover:border-neutral-400"
+                           x-text="tag"></a>
                     </template>
                 </div>
             </div>
@@ -108,18 +87,32 @@
 
 <script>
 function photoGallery() {
+    let selected;
     return {
         open: false,
         photo: {},
-        async openModal(id) {
-            const res = await fetch(`/photos/${id}/data`);
-            this.photo = await res.json();
-            this.open = true;
-            document.body.style.overflow = 'hidden';
+        async openModal(event) {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            const link = selected = event.currentTarget;
+            try {
+                const response = await fetch(link.href + '/data');
+                if (!response.ok) throw new Error();
+                const photo = await response.json();
+                if (selected !== link || !link.isConnected) return;
+                this.photo = photo;
+                this.open = true;
+                document.body.style.overflow = 'hidden';
+                this.$nextTick(() => this.$refs.close.focus());
+            } catch {
+                if (selected === link && link.isConnected) window.location.assign(link.href);
+            }
         },
         closeModal() {
             this.open = false;
             document.body.style.overflow = '';
+            selected?.focus();
+            selected = null;
         }
     }
 }

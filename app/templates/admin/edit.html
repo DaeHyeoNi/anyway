@@ -15,10 +15,29 @@
     <p class="text-sm text-red-500">{{ error }}</p>
     {% endif %}
 
-    <img src="{{ photo.thumb_url }}" alt="{{ photo.title or '' }}"
+    <img src="{{ photo.thumb_url or photo.display_url }}" alt="{{ photo.title or '' }}"
          class="w-full max-h-64 object-contain bg-neutral-50 rounded-lg">
 
-    <form method="post" action="/manage/photos/{{ photo.id }}/edit" class="flex flex-col gap-6">
+    <form id="tag-form" method="post" action="/manage/photos/{{ photo.id }}/tags"
+          class="flex flex-col gap-2 border-b border-neutral-200 pb-5">
+        <input type="hidden" name="filename" value="{{ photo.filename }}">
+        <input type="hidden" name="previous_tags" value="{{ photo.ai_tags | tojson | forceescape }}">
+        <label for="ai-tags" class="text-sm font-medium">태그</label>
+        <input type="text" id="ai-tags" name="ai_tags"
+               value="{{ (photo.ai_tags or []) | join(', ') }}" placeholder="예: landscape, city, night"
+               class="min-w-0 w-full border border-neutral-200 rounded px-3 py-2 text-base focus:border-neutral-500">
+        <p class="text-xs text-neutral-500 break-keep">쉼표로 구분해 태그를 따로 저장하세요. 사진 정보만 저장하면 기존 태그가 유지됩니다.</p>
+        <div class="flex flex-wrap gap-2">
+            <button type="submit" class="rounded px-3 py-2.5 text-sm bg-neutral-800 text-white disabled:opacity-50">태그 저장</button>
+            <button type="submit" id="regenerate-tags" formaction="/manage/photos/{{ photo.id }}/regenerate-tags"
+                    class="rounded px-3 py-2.5 text-sm border border-neutral-300 disabled:opacity-50">AI 태그 재생성</button>
+        </div>
+        <p id="tag-status" role="status" class="text-sm break-keep" hidden></p>
+    </form>
+
+    {% set values = submitted or photo %}
+    <form id="photo-edit" method="post" action="/manage/photos/{{ photo.id }}/edit" class="flex flex-col gap-6">
+        <input type="hidden" name="filename" value="{{ photo.filename }}">
 
         {# 기본 정보 #}
         <div class="flex flex-col gap-3">
@@ -26,27 +45,13 @@
             <div class="grid grid-cols-2 gap-3">
                 <div class="col-span-2 flex flex-col gap-1">
                     <label class="text-xs text-neutral-400">제목</label>
-                    <input type="text" name="title" value="{{ photo.title or '' }}"
+                    <input type="text" name="title" value="{{ values.title or '' }}"
                            class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
                 </div>
                 <div class="col-span-2 flex flex-col gap-1">
                     <label class="text-xs text-neutral-400">설명</label>
                     <textarea name="description" rows="3"
-                              class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition resize-none">{{ photo.description or '' }}</textarea>
-                </div>
-                <div class="col-span-2 flex flex-col gap-1">
-                    <label class="text-xs text-neutral-400">태그 <span class="normal-case">(쉼표로 구분)</span></label>
-                    <div class="flex gap-2">
-                        <input type="text" name="ai_tags"
-                               value="{{ (photo.ai_tags or []) | join(', ') }}"
-                               placeholder="예: landscape, city, night"
-                               class="flex-1 border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
-                        <button type="button"
-                                onclick="regenerateTags()"
-                                class="bg-neutral-100 hover:bg-neutral-200 text-neutral-600 text-xs px-3 py-2 rounded transition whitespace-nowrap flex items-center justify-center">
-                            AI 태그 재생성
-                        </button>
-                    </div>
+                              class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition resize-none">{{ values.description or '' }}</textarea>
                 </div>
             </div>
         </div>
@@ -58,37 +63,37 @@
                 <div class="col-span-2 flex flex-col gap-1">
                     <label class="text-xs text-neutral-400">촬영일</label>
                     <input type="date" name="taken_at"
-                           value="{{ photo.taken_at.strftime('%Y-%m-%d') if photo.taken_at else '' }}"
+                           value="{{ submitted.taken_at if submitted else (photo.taken_at.date().isoformat() if photo.taken_at else '') }}"
                            class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
                 </div>
                 <div class="col-span-2 flex flex-col gap-1">
                     <label class="text-xs text-neutral-400">카메라</label>
-                    <input type="text" name="camera" value="{{ photo.camera or '' }}"
+                    <input type="text" name="camera" value="{{ values.camera or '' }}"
                            class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
                 </div>
                 <div class="col-span-2 flex flex-col gap-1">
                     <label class="text-xs text-neutral-400">렌즈</label>
-                    <input type="text" name="lens" value="{{ photo.lens or '' }}"
+                    <input type="text" name="lens" value="{{ values.lens or '' }}"
                            class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
                 </div>
                 <div class="flex flex-col gap-1">
                     <label class="text-xs text-neutral-400">초점거리</label>
-                    <input type="text" name="focal_length" value="{{ photo.focal_length or '' }}" placeholder="예: 24mm"
+                    <input type="text" name="focal_length" value="{{ values.focal_length or '' }}" placeholder="예: 24mm"
                            class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
                 </div>
                 <div class="flex flex-col gap-1">
                     <label class="text-xs text-neutral-400">조리개</label>
-                    <input type="text" name="aperture" value="{{ photo.aperture or '' }}" placeholder="예: 1.8"
+                    <input type="text" name="aperture" value="{{ values.aperture or '' }}" placeholder="예: 1.8"
                            class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
                 </div>
                 <div class="flex flex-col gap-1">
                     <label class="text-xs text-neutral-400">셔터스피드</label>
-                    <input type="text" name="shutter_speed" value="{{ photo.shutter_speed or '' }}" placeholder="예: 1/500"
+                    <input type="text" name="shutter_speed" value="{{ values.shutter_speed or '' }}" placeholder="예: 1/500"
                            class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
                 </div>
                 <div class="flex flex-col gap-1">
                     <label class="text-xs text-neutral-400">ISO</label>
-                    <input type="text" name="iso" value="{{ photo.iso or '' }}"
+                    <input type="number" min="1" step="1" name="iso" value="{{ values.iso or '' }}"
                            class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
                 </div>
             </div>
@@ -99,26 +104,26 @@
             <p class="text-xs text-neutral-400 uppercase tracking-wider">위치 정보</p>
             <div class="grid grid-cols-2 gap-3">
                 <div class="col-span-2 flex flex-col gap-1">
-                    <label class="text-xs text-neutral-400">위치 <span class="normal-case">(저장 시 자동 좌표 변환)</span></label>
-                    <input type="text" name="location" value="{{ photo.location or '' }}"
+                    <label class="text-xs text-neutral-500 break-keep">위치 <span class="normal-case">(좌표를 비우고 위치를 바꾸면 새 지명으로 검색)</span></label>
+                    <input type="text" name="location" value="{{ values.location or '' }}"
                            placeholder="예: Seoul, South Korea"
                            class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
                 </div>
                 <div class="flex flex-col gap-1">
                     <label class="text-xs text-neutral-400">위도</label>
-                    <input type="text" name="latitude" value="{{ photo.latitude or '' }}" placeholder="예: 37.5665"
+                    <input type="number" name="latitude" min="-90" max="90" step="any" value="{{ values.latitude if values.latitude is not none else '' }}" placeholder="예: 37.5665"
                            class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
                 </div>
                 <div class="flex flex-col gap-1">
                     <label class="text-xs text-neutral-400">경도</label>
-                    <input type="text" name="longitude" value="{{ photo.longitude or '' }}" placeholder="예: 126.9780"
+                    <input type="number" name="longitude" min="-180" max="180" step="any" value="{{ values.longitude if values.longitude is not none else '' }}" placeholder="예: 126.9780"
                            class="border border-neutral-200 rounded px-3 py-2 text-sm outline-none focus:border-neutral-400 transition">
                 </div>
             </div>
         </div>
 
         <label class="flex items-center gap-2 text-sm text-neutral-600 cursor-pointer">
-            <input type="checkbox" name="is_published" {% if photo.is_published %}checked{% endif %}
+            <input type="checkbox" name="is_published" {% if values.is_published %}checked{% endif %}
                    class="rounded border-neutral-300">
             공개
         </label>
@@ -126,7 +131,7 @@
         <div class="flex gap-3">
             <button type="submit"
                     class="flex-1 bg-neutral-800 text-white text-sm py-2 rounded hover:bg-neutral-700 transition">
-                저장
+                사진 정보 저장
             </button>
             <button type="button"
                     onclick="deletePhoto()"
@@ -136,20 +141,15 @@
         </div>
     </form>
 
-    {# 분리된 삭제 및 AI 태그 재생성 폼 배치 #}
-    <form id="delete-form" method="post" action="/manage/photos/{{ photo.id }}/delete" class="hidden"></form>
-    <form id="regenerate-tags-form" method="post" action="/manage/photos/{{ photo.id }}/regenerate-tags" class="hidden"></form>
-
+    {# 삭제 요청은 수정과 분리한다. #}
+    <form id="delete-form" method="post" action="/manage/photos/{{ photo.id }}/delete" class="hidden">
+        <input type="hidden" name="filename" value="{{ photo.filename }}">
+    </form>
+    <script type="module" src="/static/js/photo-tags.js"></script>
     <script>
     function deletePhoto() {
         if (confirm('삭제하면 복구할 수 없습니다.')) {
             document.getElementById('delete-form').submit();
-        }
-    }
-
-    function regenerateTags() {
-        if (confirm('AI 태그를 다시 생성하시겠습니까? 기존 태그가 대체됩니다.')) {
-            document.getElementById('regenerate-tags-form').submit();
         }
     }
     </script>

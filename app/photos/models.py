@@ -11,6 +11,9 @@ class Photo(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     filename: Mapped[str] = mapped_column(String, nullable=False)
+    # SQLite가 삭제된 id를 재사용해도 ORM 쓰기는 처음 읽은 파일명까지 대조한다.
+    __mapper_args__ = {"version_id_col": filename, "version_id_generator": False}
+
     title: Mapped[str | None] = mapped_column(String)
     description: Mapped[str | None] = mapped_column(String)
 
@@ -41,6 +44,13 @@ class Photo(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     album_photos: Mapped[list["AlbumPhoto"]] = relationship(back_populates="photo")
+
+    @property
+    def display_url(self) -> str:
+        """HEIC 원본은 그대로 보관하고 갤러리에는 호환되는 JPEG를 표시한다."""
+        if self.thumb_url and self.filename.lower().endswith((".heic", ".heif")):
+            return self.thumb_url
+        return self.storage_url
 
 
 class Album(Base):

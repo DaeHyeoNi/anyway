@@ -9,7 +9,7 @@
     <a href="/photos/" class="text-xs text-neutral-400 hover:text-neutral-700 transition">← photos</a>
 
     {# 원본 이미지 #}
-    <img src="{{ photo.storage_url }}"
+    <img src="{{ photo.display_url }}"
          alt="{{ photo.title or '' }}"
          class="w-full object-contain rounded">
 
@@ -85,7 +85,7 @@
     {% if photo.ai_tags %}
     <div class="flex flex-wrap gap-2">
         {% for tag in photo.ai_tags %}
-        <a href="/photos/?tag={{ tag }}"
+        <a href="{{ gallery_url(tag=tag) }}"
            class="text-xs text-neutral-400 border border-neutral-200 px-3 py-1 rounded-full hover:border-neutral-400 transition">
             {{ tag }}
         </a>
@@ -94,7 +94,7 @@
     {% endif %}
 
     {# 지도 (GPS 있을 때) #}
-    {% if photo.latitude and photo.longitude %}
+    {% if photo.latitude is not none and photo.longitude is not none %}
     <div id="map" class="w-full h-64 rounded overflow-hidden"></div>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

@@ -1,168 +1,42 @@
-# Project Progress
+# anyway 진행 기록
 
-> 이 파일은 long-term context 대응을 위한 프로젝트 진행 기록입니다.
-> 새 대화 시작 시 이 파일을 먼저 참조하세요.
+> 새 대화에서는 이 파일부터 확인하세요. 설정과 동작 확인 절차는 [README.md](README.md), 코드별 책임은 [CLAUDE.md](CLAUDE.md)에 있습니다.
 
-## 프로젝트 개요
+## 현황
 
-| 항목 | 내용 |
+개인 프로필과 풍경·여행 사진 갤러리, 관리 화면, 도구 모음으로 구성한 [daehyeoni.dev](https://daehyeoni.dev)의 [저장소](https://github.com/DaeHyeoNi/anyway)입니다. 아래 내용은 2026-12-20 기준 저장소의 구현 상태입니다. 서버 배포 여부와 실제 환경 변수는 별도로 확인합니다.
+
+| 영역 | 구성 |
 |---|---|
-| **프로젝트명** | anyway |
-| **목적** | 개인 프로필 + 포토 갤러리 (풍경/여행 사진 중심) |
-| **운영 환경** | Raspberry Pi (현재 운영 중) → 추후 Mac Mini 이전 예정 |
-| **도메인** | daehyeoni.dev |
-| **미디어 CDN** | media.daehyeoni.dev (Cloudflare R2 커스텀 도메인) |
-| **GitHub** | https://github.com/DaeHyeoNi/anyway |
+| 서버 | FastAPI, Uvicorn, SQLAlchemy async, Alembic, SQLite |
+| 화면 | Jinja2, HTMX, Alpine.js, Tailwind CSS, Leaflet, 업로드 전용 ES 모듈 |
+| 파일 | 로컬 저장소와 선택적 Cloudflare R2, 운영 도메인 `media.daehyeoni.dev` |
+| 사진 처리 | Pillow, pillow-heif, OpenStreetMap Nominatim, Google Gen AI SDK |
+| 배포 | Raspberry Pi, 시스템 Nginx, Docker Compose, uv |
+| 분석 | Google Tag Manager |
 
-## 기술 스택
+## 사이트와 데이터
 
-| 레이어 | 기술 |
-|---|---|
-| Backend | FastAPI + SQLAlchemy async + Alembic |
-| Frontend | Jinja2 + HTMX + Tailwind CSS (CDN) + Alpine.js (CDN) |
-| Database | SQLite (aiosqlite) |
-| Storage | Cloudflare R2 (운영 중, 버킷: photos, 도메인: media.daehyeoni.dev) |
-| AI 태깅 | Gemini gemini-3.1-flash-preview (업로드 후 백그라운드 처리) |
-| Geocoding | Nominatim (reverse/forward, 무료) |
-| Package | uv |
-| Infra | Docker Compose + 시스템 Nginx (리버스 프록시) + Raspberry Pi |
-| Analytics | Google Tag Manager (GTM-WQT2Q7ZJ) |
+- `/`는 프로필, `/tools/`는 도구 목록입니다. 이전 `/calc/` 주소는 `/tools/calc`로 연결됩니다.
+- `/photos/`는 나라와 태그로 필터링한 공개 사진을 표시합니다. `/photos/{id}`는 상세 화면, `/photos/{id}/data`는 팝업용 JSON입니다. `/photos/map`은 위도와 경도가 모두 있는 공개 사진만 표시합니다.
+- `/manage`에서 로그인하고 사진을 올리거나 수정·삭제합니다. `/manage/photos/upload`에서 사진과 일반 파일 선택을 구분합니다.
+- Alembic 리비전은 `936ae0bfe554`에서 `96ba7619e2a1`까지 적용합니다. 2026-12-20 개선에는 스키마 변경이 없습니다. `photos`에 파일 경로, 공개 여부, 촬영 정보, 위치, 태그와 색상 배열을 보관합니다. `albums`, `album_photos` 모델은 있으나 앨범 화면은 미구현입니다.
 
-## 사이트 구조
+## 사진 처리와 운영상 주의점
 
-```
-daehyeoni.dev/           → 프로필 (간단한 소개 + SNS 링크)
-daehyeoni.dev/photos/    → 포토 갤러리 그리드 (나라별 필터, 모달 뷰어)
-daehyeoni.dev/photos/map → 지도 뷰 (GPS 좌표 기반 Leaflet)
-daehyeoni.dev/tools/     → 도구 모음
-daehyeoni.dev/manage/    → 어드민 (로그인 필요)
-```
+- 이미지 선택기에 따라 촬영일·기종은 남고 GPS만 누락될 수 있습니다. 파일 선택, 기기 원본 한 장을 담은 ZIP, 직접 좌표 입력을 지원합니다. 실제 휴대폰에서의 보존 여부는 같은 원본으로 비교해야 합니다.
+- 사진별 저장과 재시도를 분리했습니다. 미리보기와 실제 저장에서 EXIF를 확인하고 파일과 DB 저장이 끝난 뒤 응답합니다. 이전과 같이 업로드 직후 공개됩니다.
+- 위치 조회는 원래 좌표를 보존하며 지명 서비스에 보낼 때만 반올림합니다. Nominatim 호출 간격은 한 프로세스에서 1초 이상입니다. 지명 조회에 실패해도 좌표를 버리지 않습니다.
+- Gemini 기본값은 `gemini-helium`과 `minimal`입니다. 서버의 `GEMINI_MODEL`이 우선합니다. 키가 없으면 태깅을 건너뜁니다. 자동 생성은 새 업로드에 한정합니다. 기존 사진에는 태그 저장 또는 AI 재생성을 직접 요청해야 합니다. 재생성이 실패하거나 다른 편집이 먼저 저장되면 최신 DB 값을 유지합니다.
+- 원본과 썸네일의 R2 전송 및 DB 주소 변경이 완료돼야 로컬 파일을 정리합니다. 이전 실패나 서버 재시작으로 남은 사진은 복구 스크립트로 옮길 수 있습니다. 기존 로컬 주소는 공개 상태와 세션을 확인하고 새 주소로 연결합니다.
+- 후처리와 저장 중 중복 방지는 현재 단일 프로세스를 전제로 합니다. 여러 워커로 늘릴 때는 요청 간격과 동시 저장 제어를 함께 검토합니다.
+- 운영 데이터와 개발 데이터는 분리합니다. `.env`, DB, 로컬 사진은 Git과 Docker 빌드 대상에서 제외합니다.
 
-## DB 스키마 (현재)
+## 이후 검토할 사항
 
-```
-photos
-  id, filename, title, description
-  taken_at                  -- EXIF 날짜
-  location                  -- GPS → 지명 (Nominatim reverse geocode)
-  latitude, longitude       -- GPS 좌표 (지도 뷰용)
-  camera, lens, focal_length, aperture, shutter_speed, iso
-  width, height, file_size
-  storage_url, thumb_url    -- R2 URL 또는 로컬 /storage/... 경로
-  ai_tags                   -- JSON ["landscape", "city", ...]
-  color_palette             -- JSON ["#f2c94c", ...]
-  is_published
-  created_at
-```
-
-## 디렉토리 구조 (현재)
-
-```
-anyway/
-├── app/
-│   ├── main.py
-│   ├── config.py          # pydantic-settings, extra="ignore"
-│   ├── database.py
-│   ├── storage.py         # Cloudflare R2 (boto3 S3 호환)
-│   ├── photos/
-│   │   ├── router.py      # /photos/, /photos/map, /photos/{id}/data
-│   │   ├── service.py     # create_photo_from_upload, tag_and_cleanup(BG)
-│   │   └── models.py
-│   ├── ai/
-│   │   ├── tagger.py      # Gemini Vision 태그 생성
-│   │   └── analyzer.py    # EXIF, 색상팔레트, reverse/forward geocode
-│   ├── admin/
-│   │   └── router.py      # /manage/* (hmac 인증)
-│   └── templates/
-│       ├── base.html      # GTM 포함
-│       ├── photos/
-│       │   ├── index.html # 갤러리 그리드 + 나라 필터 + 모달
-│       │   ├── map.html   # Leaflet 지도
-│       │   └── _grid.html
-│       └── admin/
-│           ├── login.html
-│           ├── dashboard.html
-│           ├── upload.html  # Alpine.js EXIF 자동채우기 + FormData submit
-│           ├── photos.html
-│           └── edit.html    # 섹션별 편집 (기본/촬영/위치)
-├── migrations/
-│   └── versions/
-│       ├── 936ae0bfe554_init.py
-│       └── 96ba7619e2a1_add_focal_length_to_photos.py
-├── scripts/
-│   ├── start.sh              # 마이그레이션 후 uvicorn 시작
-│   ├── migrate_to_r2.py      # 로컬 → R2 일괄 마이그레이션
-│   └── geocode_locations.py  # location 텍스트 → GPS 좌표 일괄 변환
-├── nginx/
-│   └── anyway.conf           # 시스템 nginx 설정 (proxy_pass :PORT)
-├── debug_gps.py
-├── deploy.sh                 # git pull + docker compose up --build
-├── log.sh                    # docker compose logs app -f
-├── Dockerfile
-├── docker-compose.yml
-├── .env.example
-└── pyproject.toml
-```
-
-## 환경변수 (.env)
-
-```
-DEBUG=false
-DATABASE_URL=sqlite+aiosqlite:////app/anyway.db
-STORAGE_PATH=/app/storage
-PORT=<호스트 바인딩 포트>
-
-ADMIN_ID=...
-ADMIN_PASSWORD=...
-SECRET_KEY=...
-
-GEMINI_API_KEY=...
-
-R2_ENDPOINT=https://<account_id>.r2.cloudflarestorage.com
-R2_ACCESS_KEY=...
-R2_SECRET_KEY=...
-R2_BUCKET=photos
-R2_PUBLIC_URL=https://media.daehyeoni.dev
-```
-
-## 주요 동작 흐름
-
-### 업로드
-1. 파일 선택 → Alpine.js가 `/manage/photos/exif`로 EXIF 파싱 요청 (폼 자동 채우기)
-2. 업로드 버튼 → Alpine.js가 `FormData` 직접 구성하여 POST (file input 초기화 버그 우회)
-3. `create_photo_from_upload`: 썸네일 생성 → EXIF 파싱 → R2 업로드 → DB 저장
-4. `tag_and_cleanup` (BackgroundTasks): Gemini AI 태깅 → DB 업데이트 → 로컬 파일 정리
-
-### 갤러리
-- 나라별 필터 (location 마지막 쉼표 뒤 country 추출)
-- 사진 클릭 → `/photos/{id}/data` 호출 → Alpine.js 모달 표시
-- HTMX로 필터 시 그리드 부분 교체
-
-### 지도
-- `latitude`/`longitude` 있는 사진만 표시
-- 수정 페이지에서 직접 입력 또는 location 텍스트로 forward geocoding 자동 변환
-
-## 알려진 이슈 / 특이사항
-
-- 중국에서 찍은 삼성폰 사진은 GPS가 법적으로 비워짐 → 위치 수동 입력 필요
-- EXIF fetch 후 file input이 초기화되는 Alpine.js 버그 → FormData 직접 구성으로 해결
-- Nominatim rate limit: geocode_locations.py 실행 시 1초 딜레이 적용
-
-## 로드맵
-
-### 완료
-- [x] Phase 1 MVP (업로드, 갤러리, EXIF, 어드민)
-- [x] Phase 2 AI 연동 (Gemini 태깅, 색상팔레트, GPS geocoding)
-- [x] Phase 3 UX (모달 뷰어, 나라 필터, 지도, EXIF 오버레이)
-- [x] Phase 4 인프라 (R2 연동, Docker Compose, Nginx, Pi 배포)
-- [x] 사진 수정/삭제, 태그 편집, 좌표 직접 입력
-- [x] 업로드 non-blocking (AI 태깅 BackgroundTasks)
-- [x] Google Tag Manager
-
-### 미정 / 추후
 - [ ] TOTP 2단계 인증
 - [ ] Mac Mini 이전
-- [ ] 앨범/컬렉션 기능 (모델은 있음)
+- [ ] 앨범과 컬렉션 화면
 
 ## 진행 로그
 
@@ -174,3 +48,6 @@ R2_PUBLIC_URL=https://media.daehyeoni.dev
 | 2026-03-27 | 사진 수정 UI 개선 (섹션 분리, 초점거리, 좌표 입력, 태그 편집) |
 | 2026-03-27 | forward geocoding 추가, 나라 필터로 교체, GTM 설치 |
 | 2026-03-27 | 업로드 버그 수정 (0 bytes, HEIC 지원), AI 태깅 백그라운드 처리 |
+| 2026-12-20 | 모바일 원본 선택과 GPS 확인, 단일 사진 ZIP, 업로드 재시도와 저장 실패 복구 개선 |
+| 2026-12-20 | EXIF와 지명 조회 분리, Gemini 태깅과 R2 이전 정리, 관리자·갤러리 오류 수정 |
+| 2026-12-20 | 잠금 파일의 보안 업데이트, 격리된 서버 테스트와 Chromium·WebKit 업로드 검증 추가 |
