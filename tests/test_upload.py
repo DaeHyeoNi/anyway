@@ -3,6 +3,7 @@
 from datetime import datetime
 from io import BytesIO
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import piexif
 import pytest
@@ -285,3 +286,28 @@ async def test_edit_deleted_photo_returns_to_admin_list(admin):
     response = await admin.post("/manage/photos/5/edit", data={"title": "Deleted"})
     assert response.status_code == 303
     assert response.headers["location"] == "/manage/photos"
+
+
+async def test_retry_uses_same_record_only_for_same_selection_and_bytes(
+    admin, database, monkeypatch
+):
+    pipeline = AsyncMock()
+    monkeypatch.setattr("app.admin.uploads.process_photo_pipeline", pipeline)
+    selection = uuid4().hex
+
+    async def send(key, payload):
+        return await admin.post(
+            UPLOAD,
+            files={"files": ("sample.jpg", payload)},
+            data={"upload_id": key},
+            headers={"Accept": "application/json"},
+        )
+
+    first = await send(selection, image_bytes())
+    repeated = await send(selection, image_bytes())
+    assert first.status_code == 201 and repeated.status_code == 200
+    assert first.json()["results"][0]["id"] == repeated.json()["results"][0]["id"]
+    pipeline.assert_awaited_once()
+    assert (await send(uuid4().hex, image_bytes())).status_code == 201
+    assert (await send(selection, image_bytes(with_exif=True))).status_code == 201
+    assert len(await photos(database)) == 3

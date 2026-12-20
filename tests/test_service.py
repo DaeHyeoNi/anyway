@@ -15,7 +15,7 @@ def test_prepare_original_and_thumbnail_in_new_storage(tmp_path, monkeypatch):
     stream = BytesIO()
     Image.new("RGB", (2000, 1000), "teal").save(stream, format="JPEG")
 
-    prepared = prepare_image(stream)
+    prepared = prepare_image(stream, "sample")
 
     assert prepared.original.parent == storage / "originals"
     assert prepared.original.read_bytes() == stream.getvalue()

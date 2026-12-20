@@ -1,6 +1,7 @@
 """관리자 사진 선택·업로드 요청 처리."""
 
 import logging
+from uuid import UUID
 
 from fastapi import (
     APIRouter,
@@ -71,6 +72,7 @@ async def upload_photo(
     request: Request,
     background_tasks: BackgroundTasks,
     files: list[UploadFile],
+    upload_id: UUID | None = Form(None),
     title: str = Form(""),
     location: str = Form(""),
     latitude: str = Form(""),
@@ -94,7 +96,9 @@ async def upload_photo(
     for file in files:
         name = file.filename or "사진"
         try:
-            photo, image = await create_photo_from_upload(file.file, db, fields)
+            photo, image = await create_photo_from_upload(
+                file.file, db, fields, upload_id
+            )
         except InvalidPhoto as exc:
             results.append({"name": name, "error": str(exc), "status": exc.status_code})
         except Exception:
@@ -103,12 +107,13 @@ async def upload_photo(
                 {"name": name, "error": "사진을 저장하지 못했습니다.", "status": 500}
             )
         else:
-            background_tasks.add_task(process_photo_pipeline, photo.id, image)
+            if image is not None:
+                background_tasks.add_task(process_photo_pipeline, photo.id, image)
             results.append(
                 {
                     "name": name,
                     "id": photo.id,
-                    "status": 201,
+                    "status": 201 if image else 200,
                     "has_gps": photo.latitude is not None
                     and photo.longitude is not None,
                 }

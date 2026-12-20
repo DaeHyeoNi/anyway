@@ -3,31 +3,55 @@
 import asyncio
 import logging
 from typing import BinaryIO
+from uuid import UUID, uuid4
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.ai.analyzer import extract_color_palette, reverse_geocode
 from app.ai.tagger import generate_tags
 from app.database import AsyncSessionLocal
-from app.photos.images import PreparedImage, prepare_image
+from app.photos.images import FORMATS, PreparedImage, prepare_image, upload_stem
 from app.photos.models import Photo
 from app.photos.transfer import transfer_to_r2
-from app.photos.validation import coordinates, with_date
+from app.photos.validation import InvalidPhoto, coordinates, with_date
 from app.storage import is_r2_enabled
 
 logger = logging.getLogger(__name__)
 
 # 여러 요청이 동시에 들어와도 대형 사진 디코딩이 메모리를 모두 차지하지 않도록 한다.
 _decode_slots = asyncio.Semaphore(2)
+_saving: set[str] = set()
 
 
 async def create_photo_from_upload(
-    stream: BinaryIO, db: AsyncSession, fields: dict
+    stream: BinaryIO, db: AsyncSession, fields: dict, request_id: UUID | None = None
+) -> tuple[Photo, PreparedImage | None]:
+    if request_id is None:
+        return await _save(stream, db, fields, uuid4().hex)
+
+    stem = await run_in_threadpool(upload_stem, stream, request_id)
+    if stem in _saving:
+        raise InvalidPhoto("아직 저장 중입니다. 잠시 후 다시 시도해 주세요.", 409)
+    _saving.add(stem)
+    try:
+        # 응답만 유실됐다면 기존 사진을 반환하고 R2·AI 작업도 반복하지 않는다.
+        names = {stem + extension for extension, _ in FORMATS.values()}
+        previous = await db.scalar(select(Photo).where(Photo.filename.in_(names)))
+        if previous is not None:
+            return previous, None
+        return await _save(stream, db, fields, stem)
+    finally:
+        _saving.discard(stem)
+
+
+async def _save(
+    stream: BinaryIO, db: AsyncSession, fields: dict, stem: str
 ) -> tuple[Photo, PreparedImage]:
     manual = coordinates(fields.get("latitude", ""), fields.get("longitude", ""))
     async with _decode_slots:
-        files = await run_in_threadpool(prepare_image, stream)
+        files = await run_in_threadpool(prepare_image, stream, stem)
 
     try:
         metadata = files.metadata.copy()

@@ -1,9 +1,9 @@
 """업로드 파일 검사, 원본 보관 및 브라우저용 JPEG 생성."""
 
+import hashlib
 import logging
 import shutil
 import tempfile
-import uuid
 import zipfile
 import zlib
 from contextlib import contextmanager
@@ -12,6 +12,7 @@ from io import BytesIO, SEEK_END
 from pathlib import Path
 from typing import BinaryIO
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from PIL.ExifTags import Base as Tag
@@ -160,12 +161,20 @@ def _thumbnail(image: Image.Image) -> bytes:
     return data.getvalue()
 
 
-def prepare_image(stream: BinaryIO) -> PreparedImage:
+def upload_stem(stream: BinaryIO, request_id: UUID) -> str:
+    """같은 선택에서 같은 파일을 다시 보낼 때만 동일한 저장 이름을 사용한다."""
+    _size(stream)
+    digest = hashlib.file_digest(stream, "sha256")
+    digest.update(request_id.bytes)
+    return digest.hexdigest()[:32]
+
+
+def prepare_image(stream: BinaryIO, stem: str) -> PreparedImage:
     with original_stream(stream) as source:
-        return _prepare_original(source)
+        return _prepare_original(source, stem)
 
 
-def _prepare_original(stream: BinaryIO) -> PreparedImage:
+def _prepare_original(stream: BinaryIO, stem: str) -> PreparedImage:
     with open_photo(stream) as (image, size):
         suffix, content_type = FORMATS[image.format]
         width, height = image.size
@@ -175,7 +184,6 @@ def _prepare_original(stream: BinaryIO) -> PreparedImage:
         thumb = _thumbnail(image)
 
     root = Path(settings.storage_path)
-    stem = uuid.uuid4().hex
     files = PreparedImage(
         original=root / "originals" / f"{stem}{suffix}",
         thumbnail=root / "thumbnails" / f"{stem}.jpg",

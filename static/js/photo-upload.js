@@ -155,7 +155,8 @@ function chooseFiles(fileList) {
     entries = files.map(file => {
         const row = template.content.firstElementChild.cloneNode(true);
         const invalid = !file.size || file.size > limit;
-        const entry = { file, row, invalid };
+        const uploadId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+        const entry = { file, row, invalid, uploadId };
         if (!invalid && /^image\/(jpeg|png|webp)$/i.test(file.type)) showThumbnail(row, file);
         row.querySelector('[data-name]').textContent = file.name;
         row.querySelector('[data-size]').textContent = file.size < 1000000
@@ -184,6 +185,7 @@ function chooseFiles(fileList) {
 async function upload(entry, fields) {
     const body = new FormData();
     body.append('files', entry.file, entry.file.name);
+    body.append('upload_id', entry.uploadId);
     for (const [name, value] of fields) body.append(name, value);
     mark(entry, '업로드 중…');
     const controller = new AbortController();
@@ -203,7 +205,7 @@ async function upload(entry, fields) {
     } catch (error) {
         entry.failed = true;
         const network = error instanceof TypeError || error.name === 'AbortError';
-        mark(entry, network ? '연결이 끊겼습니다. 사진 관리에서 저장 여부를 확인해 주세요.' : error.message, true);
+        mark(entry, network ? '응답을 받지 못했습니다. 이 화면에서 다시 시도해 주세요.' : error.message, true);
         if (error instanceof LoginRequired) login.hidden = false;
     } finally {
         clearTimeout(timeout);

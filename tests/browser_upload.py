@@ -234,3 +234,19 @@ async def test_document_picker_falls_back_to_unfiltered_input(page):
     await picker.set_files(jpeg("fallback.jpg"))
     await expect(page.locator("#queue")).to_contain_text("fallback.jpg")
     await expect(page.locator("#metadata-status")).to_contain_text("GPS가 없습니다")
+
+
+async def test_retry_after_server_saved_but_response_lost(page, database):
+    async def lose_response(route):
+        result = await route.fetch()
+        assert result.status == 201
+        await route.abort()
+
+    await page.route("**/photos/upload", lose_response, times=1)
+    await page.locator("#photos").set_input_files(jpeg())
+    await page.locator("[type=submit]").click()
+    await expect(page.locator("#queue")).to_contain_text("응답을 받지 못했습니다")
+    await page.get_by_role("button", name="1장 다시 시도").click()
+    await expect(page.locator("#upload-status")).to_contain_text("1장 중 1장")
+    async with database() as db:
+        assert len(list(await db.scalars(select(Photo)))) == 1
