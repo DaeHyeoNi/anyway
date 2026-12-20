@@ -1,23 +1,26 @@
+import asyncio
 import json
 import logging
+import re
 from datetime import date
+from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 
 from google import genai
 from google.genai import types
+from PIL import Image, ImageOps
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-_client: genai.Client | None = None
 
-
+@lru_cache(maxsize=1)
 def _get_client() -> genai.Client:
-    global _client
-    if _client is None:
-        _client = genai.Client(api_key=settings.gemini_api_key)
-    return _client
+    return genai.Client(
+        api_key=settings.gemini_api_key, http_options=types.HttpOptions(timeout=30_000)
+    )
 
 
 def _get_system_prompt() -> str:
@@ -31,71 +34,55 @@ Rules:
 - Generate between 8 and 15 tags per image, all in lowercase English."""
 
 
+def _tag_image(image_path: Path) -> bytes:
+    """EXIF·GPS를 제외한 작은 JPEG만 태깅 서비스에 보낸다."""
+    with Image.open(image_path) as image:
+        image.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+        preview = ImageOps.exif_transpose(image).convert("RGB")
+        preview.info.clear()
+        buf = BytesIO()
+        preview.save(buf, "JPEG", quality=85)
+        return buf.getvalue()
+
+
+def _parse_tags(response: types.GenerateContentResponse) -> list[str]:
+    values = response.parsed
+    if not isinstance(values, list):
+        # 구형 모델이 마크다운이나 설명을 덧붙이는 경우도 허용한다.
+        match = re.search(r"\[.*\]", response.text or "", re.DOTALL)
+        if not match:
+            return []
+        try:
+            values = json.loads(match.group())
+        except json.JSONDecodeError:
+            return []
+    tags = (tag.strip().lower() for tag in values if isinstance(tag, str))
+    return list(dict.fromkeys(tag for tag in tags if tag))[:15]
+
+
 async def generate_tags(image_path: Path) -> list[str]:
     if not settings.gemini_api_key:
         return []
 
-    image_bytes = image_path.read_bytes()
-    suffix = image_path.suffix.lower()
-    mime = "image/jpeg" if suffix in (".jpg", ".jpeg") else f"image/{suffix.lstrip('.')}"
+    model = settings.gemini_model
+    thinking = None
+    if model == "gemini-helium":
+        thinking = types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL)
 
-    client = _get_client()
     try:
-        response = await client.aio.models.generate_content(
-            model=settings.gemini_model,
-            contents=types.Part.from_bytes(data=image_bytes, mime_type=mime),
-            config=types.GenerateContentConfig(
-                system_instruction=_get_system_prompt(),
-                temperature=0.2,
-                max_output_tokens=500,
-                response_mime_type="application/json",
-                response_schema=list[str],
-                thinking_config=types.ThinkingConfig(thinking_budget=0),
-            ),
-        )
-    except Exception as e:
-        logger.error("Gemini API 호출 실패: %s", e)
+        image = await asyncio.to_thread(_tag_image, image_path)
+        async with asyncio.timeout(45):
+            response = await _get_client().aio.models.generate_content(
+                model=model,
+                contents=types.Part.from_bytes(data=image, mime_type="image/jpeg"),
+                config=types.GenerateContentConfig(
+                    system_instruction=_get_system_prompt(),
+                    response_mime_type="application/json",
+                    response_schema=list[str],
+                    thinking_config=thinking,
+                ),
+            )
+        return _parse_tags(response)
+    except Exception as exc:
+        logger.warning("Gemini 태깅 실패 (%s, %s)", model, type(exc).__name__)
         return []
-
-    # 1. response.parsed가 구조화된 출력(response_schema)에 의해 이미 파싱 완료되어 있다면 즉시 사용
-    try:
-        parsed_val = getattr(response, "parsed", None)
-        if parsed_val is not None:
-            if isinstance(parsed_val, list):
-                logger.info("Gemini 응답이 response.parsed를 통해 즉시 파이썬 리스트로 확보되었습니다: %r", parsed_val)
-                return [str(t).lower() for t in parsed_val if t]
-    except Exception as parse_err:
-        logger.warning("response.parsed 확인 실패: %s", parse_err)
-
-    # 2. response.text 안전하게 추출 및 파싱 fallback
-    text_val = getattr(response, "text", None)
-    if text_val is None:
-        logger.warning("Gemini 응답의 text 필드가 None입니다. 상세 응답 객체: %r", response)
-        return []
-
-    raw = text_val.strip()
-    logger.info("Gemini AI 원시 응답 텍스트: %r", raw)
-
-    # 1차 디펜스: 만약 응답에 마크다운 백틱 펜스(```json ...)가 포함된 경우 디펜스 정제 실행
-    if "```" in raw:
-        import re
-        match = re.search(r'```(?:json)?\s*(.*?)\s*```', raw, re.DOTALL)
-        if match:
-            raw = match.group(1).strip()
-
-    # 2차 디펜스: 혹시 모를 pre-amble 설명 문구 차단 및 JSON Array 영역([ ... ])만 강제 발췌
-    if not raw.startswith("["):
-        import re
-        match = re.search(r'(\[.*?\])', raw, re.DOTALL)
-        if match:
-            raw = match.group(1).strip()
-
-    try:
-        tags = json.loads(raw)
-        if isinstance(tags, list):
-            return [str(t).lower() for t in tags if isinstance(t, str)]
-    except json.JSONDecodeError as jde:
-        logger.error("Gemini 응답 JSON 파싱 실패 (원시 데이터: %r): %s", raw, jde)
-        pass
-
-    return []
