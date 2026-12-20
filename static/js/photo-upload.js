@@ -74,7 +74,7 @@ async function readMetadata(file, full = false) {
             info.textContent = data.location ? 'GPS를 확인하고 촬영 장소를 채웠습니다.' : 'GPS가 있습니다. 장소 이름은 직접 입력할 수 있습니다.';
         } else {
             info.textContent = data.has_metadata
-                ? '촬영 정보는 있지만 GPS가 없습니다. ‘파일에서 선택’으로 기기의 원본을 확인해 보세요.'
+                ? '촬영 정보는 있지만 GPS가 없습니다. 원본 파일이나 ZIP을 선택하거나 지도 좌표를 입력해 주세요.'
                 : '촬영 정보를 찾지 못했습니다. 원본을 다시 선택하거나 직접 입력해 주세요.';
             readButton.hidden = sample.size === file.size;
         }

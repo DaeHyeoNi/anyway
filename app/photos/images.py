@@ -2,7 +2,10 @@
 
 import logging
 import shutil
+import tempfile
 import uuid
+import zipfile
+import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO, SEEK_END
@@ -54,14 +57,68 @@ def thumbnail_name(filename: str, thumb_url: str | None) -> str:
     return filename
 
 
-@contextmanager
-def open_photo(stream: BinaryIO):
+def _size(stream: BinaryIO) -> int:
     size = stream.seek(0, SEEK_END)
     stream.seek(0)
     if not size:
         raise InvalidPhoto("빈 파일입니다.", 400)
     if size > settings.max_upload_bytes:
         raise InvalidPhoto("파일 용량이 제한을 초과합니다.", 413)
+    return size
+
+
+def _read_archive(stream: BinaryIO, output: BinaryIO) -> None:
+    """ZIP의 파일 경로를 사용하지 않고 한 장의 원본만 제한된 스트림에 푼다."""
+    try:
+        with zipfile.ZipFile(stream) as archive:
+            entries = [
+                item
+                for item in archive.infolist()
+                if not item.is_dir()
+                and not item.filename.startswith("__MACOSX/")
+                and Path(item.filename).name not in (".DS_Store", "Thumbs.db")
+                and not Path(item.filename).name.startswith("._")
+            ]
+            if len(entries) != 1:
+                raise InvalidPhoto("사진 한 장만 들어 있는 ZIP을 선택해 주세요.")
+            item = entries[0]
+            if item.flag_bits & 1 or item.compress_type not in (
+                zipfile.ZIP_STORED,
+                zipfile.ZIP_DEFLATED,
+            ):
+                raise InvalidPhoto("암호가 없는 일반 ZIP 파일을 선택해 주세요.")
+            if item.file_size > settings.max_upload_bytes:
+                raise InvalidPhoto("압축을 푼 사진의 용량이 제한을 초과합니다.", 413)
+            with archive.open(item) as source:
+                while chunk := source.read(1024 * 1024):
+                    if output.tell() + len(chunk) > settings.max_upload_bytes:
+                        raise InvalidPhoto(
+                            "압축을 푼 사진의 용량이 제한을 초과합니다.", 413
+                        )
+                    output.write(chunk)
+            if output.tell() != item.file_size:
+                raise InvalidPhoto("ZIP 안의 사진이 손상되었습니다.")
+    except (zipfile.BadZipFile, NotImplementedError, EOFError, zlib.error) as exc:
+        raise InvalidPhoto("ZIP 파일을 읽을 수 없습니다.", 400) from exc
+
+
+@contextmanager
+def original_stream(stream: BinaryIO):
+    _size(stream)
+    signature = stream.read(4)
+    stream.seek(0)
+    if signature != b"PK\x03\x04":
+        yield stream
+        return
+    with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as original:
+        _read_archive(stream, original)
+        original.seek(0)
+        yield original
+
+
+@contextmanager
+def open_photo(stream: BinaryIO):
+    size = _size(stream)
     try:
         # MPO 파일은 Pillow의 JPEG 리더가 여는 다중 이미지 형식이다.
         with Image.open(stream, formats=("JPEG", "PNG", "WEBP", "HEIF")) as image:
@@ -83,7 +140,7 @@ def open_photo(stream: BinaryIO):
 
 
 def preview_metadata(stream: BinaryIO) -> dict:
-    with open_photo(stream) as (image, _):
+    with original_stream(stream) as source, open_photo(source) as (image, _):
         return read_metadata(image)
 
 
@@ -104,6 +161,11 @@ def _thumbnail(image: Image.Image) -> bytes:
 
 
 def prepare_image(stream: BinaryIO) -> PreparedImage:
+    with original_stream(stream) as source:
+        return _prepare_original(source)
+
+
+def _prepare_original(stream: BinaryIO) -> PreparedImage:
     with open_photo(stream) as (image, size):
         suffix, content_type = FORMATS[image.format]
         width, height = image.size
