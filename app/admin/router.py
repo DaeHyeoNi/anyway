@@ -23,7 +23,7 @@ require_admin = RequireAdmin()
 
 @router.get("/login")
 async def login_page(request: Request):
-    if request.session.get("is_admin"):
+    if settings.admin_password and request.session.get("is_admin"):
         return RedirectResponse("/manage", status_code=302)
     return templates.TemplateResponse(request, "admin/login.html", {"error": None})
 
@@ -34,10 +34,16 @@ async def login(
     admin_id: str = Form(...),
     password: str = Form(...),
 ):
-    id_ok = hmac.compare_digest(admin_id, settings.admin_id)
-    pw_ok = hmac.compare_digest(password, settings.admin_password)
+    if not settings.admin_password:
+        return templates.TemplateResponse(
+            request, "admin/login.html",
+            {"error": "관리자 로그인이 설정되지 않았습니다."}, status_code=503,
+        )
+    id_ok = hmac.compare_digest(admin_id.encode(), settings.admin_id.encode())
+    pw_ok = hmac.compare_digest(password.encode(), settings.admin_password.encode())
 
     if id_ok and pw_ok:
+        request.session.clear()
         request.session["is_admin"] = True
         return RedirectResponse("/manage", status_code=302)
 

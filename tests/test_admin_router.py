@@ -1,8 +1,42 @@
 """어드민 라우터 통합 테스트"""
-import pytest
+
+from app.config import settings
+
+
+async def test_non_ascii_admin_credentials_do_not_raise(client, monkeypatch):
+    monkeypatch.setattr(settings, "admin_id", "사진가")
+    monkeypatch.setattr(settings, "admin_password", "한글로 설정한 비밀번호")
+    bad = await client.post(
+        "/manage/login", data={"admin_id": "사진가", "password": "오타"}
+    )
+    assert bad.status_code == 401
+    assert (await client.get("/manage/photos/upload")).status_code == 302
+    good = await client.post(
+        "/manage/login",
+        data={"admin_id": "사진가", "password": "한글로 설정한 비밀번호"},
+    )
+    assert good.status_code == 302
+    assert (await client.get("/manage/photos/upload")).status_code == 200
+
+
+async def test_no_admin_password_disables_login(client, monkeypatch):
+    monkeypatch.setattr(settings, "admin_password", "")
+    response = await client.post(
+        "/manage/login", data={"admin_id": "testadmin", "password": "testpass"}
+    )
+    assert response.status_code == 503
+    assert (await client.get("/manage/photos/upload")).status_code == 302
+
+
+async def test_disabled_admin_rejects_old_session(admin, monkeypatch):
+    monkeypatch.setattr(settings, "admin_password", "")
+    response = await admin.get("/manage/photos", follow_redirects=True)
+    assert response.status_code == 200
+    assert response.url.path == "/manage/login"
 
 
 # ── 인증 리다이렉트 ──────────────────────────────────────────────────────────
+
 
 async def test_dashboard_redirects_when_unauthenticated(client):
     """미인증 → /manage 접근 시 302 리다이렉트"""
@@ -35,6 +69,7 @@ async def test_edit_page_redirects_when_unauthenticated(client):
 
 # ── 로그아웃 메서드 ──────────────────────────────────────────────────────────
 
+
 async def test_logout_get_returns_405(client):
     """GET /manage/logout → 405 (POST 전용)"""
     resp = await client.get("/manage/logout")
@@ -51,6 +86,7 @@ async def test_logout_post_clears_session(client):
 
 
 # ── 갤러리 라우터 ────────────────────────────────────────────────────────────
+
 
 async def test_photo_detail_returns_404_for_missing_photo(client):
     """존재하지 않는 photo_id → 404"""
